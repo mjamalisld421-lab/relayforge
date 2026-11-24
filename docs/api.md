@@ -37,6 +37,9 @@ Results are ordered by `created_at DESC, id DESC`. Limit ranges from 1 to 100.
 
 - `GET /api/v1/jobs/{id}`
 - `GET /api/v1/jobs/{id}/attempts`
+- `POST /api/v1/jobs/{id}/cancel`
+- `POST /api/v1/jobs/{id}/retry`
 
 The attempts endpoint returns an empty array for a known job with no executions and 404 for an unknown job.
+Cancellation immediately transitions queued jobs and is cooperative for running handlers; it cannot reverse external side effects. Retry adds one attempt of capacity to a dead-letter job while retaining its existing attempt history.
 

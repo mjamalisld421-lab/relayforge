@@ -143,6 +143,36 @@ pub async fn attempts(
     Ok(Json(state.jobs.attempts(id).await?))
 }
 
+pub async fn cancel(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Job>, ApiError> {
+    if let Some(job) = state.jobs.request_cancel(id).await? {
+        return Ok(Json(job));
+    }
+    if state.jobs.get(id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    Err(ApiError::Conflict(
+        "only queued, retry-scheduled, or running jobs can be cancelled".to_owned(),
+    ))
+}
+
+pub async fn retry(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Job>, ApiError> {
+    if let Some(job) = state.jobs.retry_dead_letter(id).await? {
+        return Ok(Json(job));
+    }
+    if state.jobs.get(id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    Err(ApiError::Conflict(
+        "only dead-letter jobs with remaining retry capacity can be retried".to_owned(),
+    ))
+}
+
 fn validate_create_request(request: &CreateJobRequest) -> Result<(), ApiError> {
     validate_identifier("job_type", &request.job_type)?;
     validate_identifier("queue_name", &request.queue_name)?;

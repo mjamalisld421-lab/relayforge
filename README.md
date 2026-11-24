@@ -2,7 +2,7 @@
 
 RelayForge is a production-oriented background job processing and webhook delivery platform written in Rust. It is designed to grow into durable, observable infrastructure for submitting asynchronous work, executing it independently, retrying failures, and delivering webhooks safely.
 
-Phase 2 establishes the durable backend foundation: independently runnable API and worker processes, a PostgreSQL-backed job model, database-enforced idempotency, versioned migrations, validated configuration, automated checks, and CI. Distributed execution is implemented in later phases.
+RelayForge now includes a durable PostgreSQL-backed API and distributed worker engine with database-enforced idempotency, atomic job claiming, leases, fencing, retries, crash recovery, and dead-letter handling.
 
 ## Why RelayForge?
 
@@ -72,13 +72,13 @@ API:
 cargo run -p relayforge-api
 ```
 
-Worker:
+Worker (run multiple independent instances in separate terminals as needed):
 
 ```powershell
 cargo run -p relayforge-worker
 ```
 
-Stop either process with Ctrl+C. The API defaults to `127.0.0.1:3000`; the worker logs a heartbeat every five seconds.
+Stop either process with Ctrl+C. The API defaults to `127.0.0.1:3000`; each worker has a unique identity, bounded concurrency, renewable leases, and a durable heartbeat record.
 
 ## Health endpoint
 
@@ -154,14 +154,22 @@ cargo build --workspace
 | `DATABASE_MAX_CONNECTIONS` | `10` | Maximum API PostgreSQL pool size |
 | `REDIS_URL` | `redis://127.0.0.1:6379` | Optional future optimization; not required |
 | `WORKER_HEARTBEAT_SECS` | `5` | Positive integer heartbeat interval in seconds |
+| `WORKER_QUEUES` | `default,reports,data` | Comma-separated queues this worker may claim |
+| `WORKER_CONCURRENCY` | `4` | Maximum active handler tasks |
+| `WORKER_POLL_INTERVAL_MS` | `500` | Durable claim polling interval |
+| `WORKER_LEASE_SECS` | `30` | Renewable ownership lease duration |
+| `WORKER_EXECUTION_TIMEOUT_SECS` | `60` | Per-attempt handler timeout |
+| `WORKER_SHUTDOWN_GRACE_SECS` | `30` | Grace period for active tasks during shutdown |
+| `WORKER_RETRY_BASE_SECS` | `2` | Exponential retry base delay |
+| `WORKER_RETRY_MAX_SECS` | `300` | Maximum retry delay including jitter |
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 2)
+## Current capabilities (Phase 3)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
-- Independently runnable Tokio worker heartbeat
+- Independently scalable Tokio workers with bounded concurrency
 - Validated configuration and local `.env` loading
 - Structured logs and graceful Ctrl+C shutdown
 - Native PostgreSQL setup/start/stop scripts and optional Compose definition
@@ -169,12 +177,16 @@ Secrets and connection strings are never logged by the application.
 - Job submission, listing, retrieval, filtering, and attempt-history APIs
 - Database-enforced idempotency with concurrent duplicate protection
 - Separate PostgreSQL readiness and process-only liveness endpoints
+- Atomic `SKIP LOCKED` claims, renewable leases, and fencing tokens
+- Durable retry schedules, dead-letter transitions, and manual replay
+- Crash recovery, stale-completion rejection, cooperative cancellation, and attempt history
+- Allowlisted aggregate-report and JSON-transform handlers
 - Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 
 ## Planned capabilities
 
-Distributed claiming, retries, dead-letter processing, webhook delivery, authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
+Reliable webhook delivery, authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

@@ -14,6 +14,11 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
         .await
         .expect("test database should be reachable");
     migrate(&pool).await.expect("migrations should run");
+    let mut advisory_lock = pool.acquire().await.expect("advisory lock connection");
+    sqlx::query("SELECT pg_advisory_lock(726394001)")
+        .execute(&mut *advisory_lock)
+        .await
+        .expect("test suite advisory lock");
     sqlx::query("TRUNCATE TABLE job_attempts, jobs")
         .execute(&pool)
         .await

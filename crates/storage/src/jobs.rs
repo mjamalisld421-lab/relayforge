@@ -8,11 +8,11 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use thiserror::Error;
 use uuid::Uuid;
 
-const JOB_COLUMNS: &str = r#"
+pub(crate) const JOB_COLUMNS: &str = r#"
     id, job_type, queue_name, payload, priority, scheduled_at,
     status::text AS status, attempt_count, max_attempts,
     lease_owner, lease_expires_at, fencing_token, result,
-    error_code, error_message, created_at, updated_at
+    cancel_requested_at, error_code, error_message, created_at, updated_at
 "#;
 
 #[derive(Debug, Clone)]
@@ -199,10 +199,61 @@ impl JobRepository {
         .map(TryInto::try_into)
         .collect()
     }
+
+    pub async fn request_cancel(&self, id: Uuid) -> Result<Option<Job>, StorageError> {
+        let query = format!(
+            r#"
+            UPDATE jobs SET
+                status = CASE
+                    WHEN status IN ('QUEUED', 'RETRY_SCHEDULED') THEN 'CANCELLED'::job_status
+                    ELSE status
+                END,
+                cancel_requested_at = CURRENT_TIMESTAMP,
+                error_code = CASE
+                    WHEN status IN ('QUEUED', 'RETRY_SCHEDULED') THEN 'CANCELLED'
+                    ELSE error_code
+                END,
+                error_message = CASE
+                    WHEN status IN ('QUEUED', 'RETRY_SCHEDULED') THEN 'job cancelled before execution'
+                    ELSE error_message
+                END
+            WHERE id = $1 AND status IN ('QUEUED', 'RETRY_SCHEDULED', 'RUNNING')
+            RETURNING {JOB_COLUMNS}
+            "#
+        );
+        sqlx::query_as::<_, JobRow>(&query)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    pub async fn retry_dead_letter(&self, id: Uuid) -> Result<Option<Job>, StorageError> {
+        let query = format!(
+            r#"
+            UPDATE jobs SET
+                status = 'QUEUED',
+                scheduled_at = CURRENT_TIMESTAMP,
+                max_attempts = max_attempts + 1,
+                cancel_requested_at = NULL,
+                error_code = NULL,
+                error_message = NULL
+            WHERE id = $1 AND status = 'DEAD_LETTER' AND max_attempts < 100
+            RETURNING {JOB_COLUMNS}
+            "#
+        );
+        sqlx::query_as::<_, JobRow>(&query)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(TryInto::try_into)
+            .transpose()
+    }
 }
 
 #[derive(Debug, FromRow)]
-struct JobRow {
+pub(crate) struct JobRow {
     id: Uuid,
     job_type: String,
     queue_name: String,
@@ -214,6 +265,7 @@ struct JobRow {
     max_attempts: i32,
     lease_owner: Option<String>,
     lease_expires_at: Option<DateTime<Utc>>,
+    cancel_requested_at: Option<DateTime<Utc>>,
     fencing_token: i64,
     result: Option<Value>,
     error_code: Option<String>,
@@ -247,6 +299,7 @@ impl TryFrom<JobRow> for Job {
             max_attempts: row.max_attempts,
             lease_owner: row.lease_owner,
             lease_expires_at: row.lease_expires_at,
+            cancel_requested_at: row.cancel_requested_at,
             fencing_token: row.fencing_token,
             result: row.result,
             error_code: row.error_code,

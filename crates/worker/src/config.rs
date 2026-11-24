@@ -1,84 +1,282 @@
-use std::{env, time::Duration};
+use std::{env, process, time::Duration};
 
 use anyhow::{Context, Result, ensure};
+use uuid::Uuid;
 
 const DEFAULT_APP_ENV: &str = "development";
 const DEFAULT_HEARTBEAT_SECS: u64 = 5;
+const DEFAULT_POLL_INTERVAL_MS: u64 = 500;
+const DEFAULT_LEASE_SECS: u64 = 30;
+const DEFAULT_EXECUTION_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_SHUTDOWN_GRACE_SECS: u64 = 30;
+const DEFAULT_RETRY_BASE_SECS: u64 = 2;
+const DEFAULT_RETRY_MAX_SECS: u64 = 300;
+const DEFAULT_CONCURRENCY: usize = 4;
+const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct WorkerConfig {
     pub app_env: String,
+    pub database_url: String,
+    pub database_max_connections: u32,
+    pub worker_id: String,
+    pub queues: Vec<String>,
+    pub concurrency: usize,
+    pub poll_interval: Duration,
     pub heartbeat_interval: Duration,
+    pub lease_duration: Duration,
+    pub execution_timeout: Duration,
+    pub shutdown_grace: Duration,
+    pub retry_base: Duration,
+    pub retry_max: Duration,
+}
+
+#[derive(Default)]
+pub struct WorkerConfigInput<'a> {
+    pub app_env: Option<&'a str>,
+    pub database_url: Option<&'a str>,
+    pub database_max_connections: Option<&'a str>,
+    pub worker_id: Option<&'a str>,
+    pub queues: Option<&'a str>,
+    pub concurrency: Option<&'a str>,
+    pub poll_interval_ms: Option<&'a str>,
+    pub heartbeat_secs: Option<&'a str>,
+    pub lease_secs: Option<&'a str>,
+    pub execution_timeout_secs: Option<&'a str>,
+    pub shutdown_grace_secs: Option<&'a str>,
+    pub retry_base_secs: Option<&'a str>,
+    pub retry_max_secs: Option<&'a str>,
 }
 
 impl WorkerConfig {
     pub fn from_env() -> Result<Self> {
         dotenvy::dotenv().ok();
-
-        Self::from_values(
-            env::var("APP_ENV").ok().as_deref(),
-            env::var("WORKER_HEARTBEAT_SECS").ok().as_deref(),
-        )
+        let values = [
+            env::var("APP_ENV").ok(),
+            env::var("DATABASE_URL").ok(),
+            env::var("DATABASE_MAX_CONNECTIONS").ok(),
+            env::var("WORKER_ID").ok(),
+            env::var("WORKER_QUEUES").ok(),
+            env::var("WORKER_CONCURRENCY").ok(),
+            env::var("WORKER_POLL_INTERVAL_MS").ok(),
+            env::var("WORKER_HEARTBEAT_SECS").ok(),
+            env::var("WORKER_LEASE_SECS").ok(),
+            env::var("WORKER_EXECUTION_TIMEOUT_SECS").ok(),
+            env::var("WORKER_SHUTDOWN_GRACE_SECS").ok(),
+            env::var("WORKER_RETRY_BASE_SECS").ok(),
+            env::var("WORKER_RETRY_MAX_SECS").ok(),
+        ];
+        Self::from_values(WorkerConfigInput {
+            app_env: values[0].as_deref(),
+            database_url: values[1].as_deref(),
+            database_max_connections: values[2].as_deref(),
+            worker_id: values[3].as_deref(),
+            queues: values[4].as_deref(),
+            concurrency: values[5].as_deref(),
+            poll_interval_ms: values[6].as_deref(),
+            heartbeat_secs: values[7].as_deref(),
+            lease_secs: values[8].as_deref(),
+            execution_timeout_secs: values[9].as_deref(),
+            shutdown_grace_secs: values[10].as_deref(),
+            retry_base_secs: values[11].as_deref(),
+            retry_max_secs: values[12].as_deref(),
+        })
     }
 
-    pub fn from_values(app_env: Option<&str>, heartbeat_secs: Option<&str>) -> Result<Self> {
-        let app_env = app_env.unwrap_or(DEFAULT_APP_ENV).trim();
+    pub fn from_values(input: WorkerConfigInput<'_>) -> Result<Self> {
+        let app_env = input.app_env.unwrap_or(DEFAULT_APP_ENV).trim();
         ensure!(!app_env.is_empty(), "APP_ENV must not be empty");
-
-        let seconds = match heartbeat_secs {
-            Some(value) => value.trim().parse::<u64>().with_context(|| {
-                format!("WORKER_HEARTBEAT_SECS must be a positive integer; got `{value}`")
-            })?,
-            None => DEFAULT_HEARTBEAT_SECS,
-        };
+        let database_url = input
+            .database_url
+            .context("DATABASE_URL is required")?
+            .trim();
         ensure!(
-            seconds > 0,
-            "WORKER_HEARTBEAT_SECS must be greater than zero"
+            database_url.starts_with("postgres://") || database_url.starts_with("postgresql://"),
+            "DATABASE_URL must be a PostgreSQL connection URL"
+        );
+        let database_max_connections = parse_positive(
+            "DATABASE_MAX_CONNECTIONS",
+            input.database_max_connections,
+            DEFAULT_DATABASE_MAX_CONNECTIONS,
+        )?;
+        let worker_id = input
+            .worker_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map_or_else(
+                || {
+                    let host = env::var("COMPUTERNAME").unwrap_or_else(|_| "relayforge".to_owned());
+                    format!("{host}-{}-{}", process::id(), Uuid::new_v4())
+                },
+                str::to_owned,
+            );
+        ensure!(
+            worker_id.len() <= 255,
+            "WORKER_ID must not exceed 255 characters"
+        );
+        let queues = input
+            .queues
+            .unwrap_or("default,reports,data")
+            .split(',')
+            .map(str::trim)
+            .filter(|queue| !queue.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        ensure!(
+            !queues.is_empty(),
+            "WORKER_QUEUES must contain at least one queue"
+        );
+        ensure!(
+            queues.iter().all(|queue| queue.len() <= 100),
+            "worker queue names must not exceed 100 characters"
+        );
+        let concurrency =
+            parse_positive("WORKER_CONCURRENCY", input.concurrency, DEFAULT_CONCURRENCY)?;
+        ensure!(concurrency <= 256, "WORKER_CONCURRENCY must not exceed 256");
+        let poll_interval_ms = parse_positive(
+            "WORKER_POLL_INTERVAL_MS",
+            input.poll_interval_ms,
+            DEFAULT_POLL_INTERVAL_MS,
+        )?;
+        let heartbeat_secs = parse_positive(
+            "WORKER_HEARTBEAT_SECS",
+            input.heartbeat_secs,
+            DEFAULT_HEARTBEAT_SECS,
+        )?;
+        let lease_secs = parse_positive("WORKER_LEASE_SECS", input.lease_secs, DEFAULT_LEASE_SECS)?;
+        ensure!(lease_secs >= 3, "WORKER_LEASE_SECS must be at least 3");
+        ensure!(
+            heartbeat_secs < lease_secs,
+            "WORKER_HEARTBEAT_SECS must be less than WORKER_LEASE_SECS"
+        );
+        let execution_timeout_secs = parse_positive(
+            "WORKER_EXECUTION_TIMEOUT_SECS",
+            input.execution_timeout_secs,
+            DEFAULT_EXECUTION_TIMEOUT_SECS,
+        )?;
+        let shutdown_grace_secs = parse_positive(
+            "WORKER_SHUTDOWN_GRACE_SECS",
+            input.shutdown_grace_secs,
+            DEFAULT_SHUTDOWN_GRACE_SECS,
+        )?;
+        let retry_base_secs = parse_positive(
+            "WORKER_RETRY_BASE_SECS",
+            input.retry_base_secs,
+            DEFAULT_RETRY_BASE_SECS,
+        )?;
+        let retry_max_secs = parse_positive(
+            "WORKER_RETRY_MAX_SECS",
+            input.retry_max_secs,
+            DEFAULT_RETRY_MAX_SECS,
+        )?;
+        ensure!(
+            retry_base_secs <= retry_max_secs,
+            "WORKER_RETRY_BASE_SECS must not exceed WORKER_RETRY_MAX_SECS"
         );
 
         Ok(Self {
             app_env: app_env.to_owned(),
-            heartbeat_interval: Duration::from_secs(seconds),
+            database_url: database_url.to_owned(),
+            database_max_connections,
+            worker_id,
+            queues,
+            concurrency,
+            poll_interval: Duration::from_millis(poll_interval_ms),
+            heartbeat_interval: Duration::from_secs(heartbeat_secs),
+            lease_duration: Duration::from_secs(lease_secs),
+            execution_timeout: Duration::from_secs(execution_timeout_secs),
+            shutdown_grace: Duration::from_secs(shutdown_grace_secs),
+            retry_base: Duration::from_secs(retry_base_secs),
+            retry_max: Duration::from_secs(retry_max_secs),
         })
     }
 }
 
+fn parse_positive<T>(name: &str, value: Option<&str>, default: T) -> Result<T>
+where
+    T: std::str::FromStr + PartialOrd + Default + Copy,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    let parsed = match value {
+        Some(value) => value
+            .trim()
+            .parse::<T>()
+            .with_context(|| format!("{name} must be a positive integer; got `{value}`"))?,
+        None => default,
+    };
+    ensure!(parsed > T::default(), "{name} must be greater than zero");
+    Ok(parsed)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{WorkerConfig, WorkerConfigInput};
     use std::time::Duration;
 
-    use super::WorkerConfig;
+    fn database_input() -> WorkerConfigInput<'static> {
+        WorkerConfigInput {
+            database_url: Some("postgres://localhost/relayforge_test"),
+            ..Default::default()
+        }
+    }
 
     #[test]
-    fn uses_default_heartbeat_configuration() {
-        let config = WorkerConfig::from_values(None, None).expect("defaults should be valid");
-
+    fn uses_default_worker_configuration() {
+        let config = WorkerConfig::from_values(database_input()).expect("defaults should be valid");
         assert_eq!(config.app_env, "development");
         assert_eq!(config.heartbeat_interval, Duration::from_secs(5));
+        assert_eq!(config.concurrency, 4);
+        assert_eq!(config.queues, ["default", "reports", "data"]);
     }
 
     #[test]
     fn accepts_valid_environment_configuration() {
-        let config =
-            WorkerConfig::from_values(Some("test"), Some("12")).expect("valid values should parse");
-
-        assert_eq!(config.app_env, "test");
-        assert_eq!(config.heartbeat_interval, Duration::from_secs(12));
+        let config = WorkerConfig::from_values(WorkerConfigInput {
+            app_env: Some("test"),
+            worker_id: Some("worker-test"),
+            queues: Some("alpha,beta"),
+            concurrency: Some("8"),
+            heartbeat_secs: Some("4"),
+            lease_secs: Some("20"),
+            ..database_input()
+        })
+        .expect("valid values should parse");
+        assert_eq!(config.worker_id, "worker-test");
+        assert_eq!(config.queues, ["alpha", "beta"]);
+        assert_eq!(config.concurrency, 8);
     }
 
     #[test]
     fn rejects_invalid_heartbeat_interval() {
-        let error = WorkerConfig::from_values(None, Some("often"))
-            .expect_err("non-numeric interval should fail");
-
+        let error = WorkerConfig::from_values(WorkerConfigInput {
+            heartbeat_secs: Some("often"),
+            ..database_input()
+        })
+        .err()
+        .expect("non-numeric interval should fail");
         assert!(error.to_string().contains("positive integer"));
     }
 
     #[test]
     fn rejects_zero_heartbeat_interval() {
-        let error =
-            WorkerConfig::from_values(None, Some("0")).expect_err("zero interval should fail");
-
+        let error = WorkerConfig::from_values(WorkerConfigInput {
+            heartbeat_secs: Some("0"),
+            ..database_input()
+        })
+        .err()
+        .expect("zero interval should fail");
         assert!(error.to_string().contains("greater than zero"));
+    }
+
+    #[test]
+    fn rejects_heartbeat_longer_than_lease() {
+        let error = WorkerConfig::from_values(WorkerConfigInput {
+            heartbeat_secs: Some("30"),
+            lease_secs: Some("30"),
+            ..database_input()
+        })
+        .err()
+        .expect("unsafe lease timing should fail");
+        assert!(error.to_string().contains("less than"));
     }
 }

@@ -76,6 +76,7 @@ pub struct Job {
     pub max_attempts: i32,
     pub lease_owner: Option<String>,
     pub lease_expires_at: Option<DateTime<Utc>>,
+    pub cancel_requested_at: Option<DateTime<Utc>>,
     pub fencing_token: i64,
     pub result: Option<Value>,
     pub error_code: Option<String>,

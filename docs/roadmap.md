@@ -26,10 +26,15 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 3. Distributed Job Engine
 
-- Transactional job claiming safe across multiple workers
-- Leases, heartbeats, timeouts, and abandoned-job recovery
-- Scheduled jobs, concurrency controls, and bounded polling
-- Attempt records and deterministic state transitions
+**Status:** complete and verified with two independent worker processes and PostgreSQL fault tests.
+
+- Transactional `FOR UPDATE SKIP LOCKED` claiming across multiple workers
+- Renewable leases, worker heartbeats, fencing tokens, timeouts, and crash recovery
+- Scheduled jobs, bounded concurrency, backpressure, and durable retry scheduling
+- Exponential backoff with bounded jitter and dead-letter transitions
+- Allowlisted report, data-transform, and development verification handlers
+- Queued/running cancellation plus dead-letter replay
+- Durable attempt history and stale-completion rejection
 
 ## 4. Reliability & Webhooks
 

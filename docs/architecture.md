@@ -47,7 +47,7 @@ Redis: future ephemeral coordination shared by API/worker
 
 ## Current limitations
 
-Phase 1 has no job schema, migrations, database pool, enqueue endpoint, job executor, Redis client, authentication, tenant model, metrics exporter, or readiness endpoint. The liveness endpoint only confirms that the API process can serve HTTP. Heartbeats are structured log events, not a distributed lease.
+The current system has durable jobs, a real distributed worker engine, and PostgreSQL-backed worker heartbeats. It does not yet include webhook delivery, authentication, tenant isolation, rate limiting, a metrics exporter, or the management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
 
 ## Future job-processing design
 

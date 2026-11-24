@@ -1,9 +1,14 @@
 mod jobs;
+mod worker;
 
 use std::time::Duration;
 
 pub use jobs::{CreateJobOutcome, JobListFilter, JobRepository, NewJob, StorageError};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+pub use worker::{
+    AttemptFailureStatus, ClaimedJob, FailureDisposition, JobFailure, LeaseOutcome,
+    WorkerRepository,
+};
 
 pub async fn connect(database_url: &str, max_connections: u32) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()

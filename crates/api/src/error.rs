@@ -6,6 +6,7 @@ use serde::Serialize;
 pub enum ApiError {
     Validation(String),
     NotFound,
+    Conflict(String),
     IdempotencyConflict,
     Storage(StorageError),
 }
@@ -43,6 +44,7 @@ impl IntoResponse for ApiError {
                 "NOT_FOUND",
                 "resource was not found".to_owned(),
             ),
+            Self::Conflict(message) => (StatusCode::CONFLICT, "INVALID_TRANSITION", message),
             Self::IdempotencyConflict => (
                 StatusCode::CONFLICT,
                 "IDEMPOTENCY_CONFLICT",

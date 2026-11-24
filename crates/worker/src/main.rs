@@ -1,59 +1,49 @@
 mod config;
-
-use std::future::Future;
+mod engine;
+mod handlers;
 
 use anyhow::{Context, Result};
-use tokio::{signal, time::MissedTickBehavior};
+use tokio::signal;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::WorkerConfig;
+use crate::{config::WorkerConfig, engine::WorkerEngine, handlers::HandlerRegistry};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let config = WorkerConfig::from_env().context("failed to load worker configuration")?;
     init_tracing()?;
+    let pool = relayforge_storage::connect(&config.database_url, config.database_max_connections)
+        .await
+        .context("failed to connect worker to PostgreSQL")?;
+    relayforge_storage::migrate(&pool)
+        .await
+        .context("failed to run database migrations")?;
 
     tracing::info!(
         service = "relayforge-worker",
         environment = %config.app_env,
-        heartbeat_seconds = config.heartbeat_interval.as_secs(),
-        "worker started; job processing is not enabled in Phase 1"
+        worker_id = %config.worker_id,
+        queues = ?config.queues,
+        concurrency = config.concurrency,
+        "worker started"
     );
 
-    run(config).await?;
+    let handlers = HandlerRegistry::new(&config.app_env);
+    let engine = WorkerEngine::new(
+        config,
+        relayforge_storage::WorkerRepository::new(pool),
+        handlers,
+    );
+    engine
+        .run(async {
+            signal::ctrl_c()
+                .await
+                .context("failed to listen for shutdown signal")
+        })
+        .await?;
+
     tracing::info!(service = "relayforge-worker", "worker stopped");
     Ok(())
-}
-
-async fn run(config: WorkerConfig) -> Result<()> {
-    run_until_shutdown(config, async {
-        signal::ctrl_c()
-            .await
-            .context("failed to listen for shutdown signal")
-    })
-    .await
-}
-
-async fn run_until_shutdown(
-    config: WorkerConfig,
-    shutdown: impl Future<Output = Result<()>>,
-) -> Result<()> {
-    let mut heartbeat = tokio::time::interval(config.heartbeat_interval);
-    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    tokio::pin!(shutdown);
-
-    loop {
-        tokio::select! {
-            _ = heartbeat.tick() => {
-                tracing::info!(service = "relayforge-worker", "worker heartbeat");
-            }
-            result = &mut shutdown => {
-                result?;
-                tracing::info!(service = "relayforge-worker", "shutdown signal received");
-                return Ok(());
-            }
-        }
-    }
 }
 
 fn init_tracing() -> Result<()> {
@@ -63,23 +53,4 @@ fn init_tracing() -> Result<()> {
         .with_target(false)
         .try_init()
         .map_err(|error| anyhow::anyhow!("failed to initialize tracing subscriber: {error}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::{WorkerConfig, run_until_shutdown};
-
-    #[tokio::test]
-    async fn exits_cleanly_when_shutdown_completes() {
-        let config = WorkerConfig {
-            app_env: "test".to_owned(),
-            heartbeat_interval: Duration::from_secs(1),
-        };
-
-        run_until_shutdown(config, async { Ok(()) })
-            .await
-            .expect("worker should stop cleanly");
-    }
 }
