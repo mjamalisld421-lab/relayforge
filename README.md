@@ -2,7 +2,7 @@
 
 RelayForge is a production-oriented background job processing and webhook delivery platform written in Rust. It is designed to grow into durable, observable infrastructure for submitting asynchronous work, executing it independently, retrying failures, and delivering webhooks safely.
 
-Phase 1 establishes the engineering foundation: independently runnable API and worker processes, shared models, validated configuration, local PostgreSQL and Redis infrastructure, automated checks, and CI. It intentionally does **not** claim to process jobs yet.
+Phase 2 establishes the durable backend foundation: independently runnable API and worker processes, a PostgreSQL-backed job model, database-enforced idempotency, versioned migrations, validated configuration, automated checks, and CI. Distributed execution is implemented in later phases.
 
 ## Why RelayForge?
 
@@ -16,7 +16,7 @@ The Cargo workspace contains three focused crates:
 - `relayforge-worker`: independent Tokio process; Phase 1 emits a configurable heartbeat.
 - `relayforge-shared`: types genuinely shared across processes.
 
-PostgreSQL 17 is reserved as the future source of truth for durable jobs. Redis 7 is reserved for ephemeral coordination, rate limiting, and caching. Neither service is required by the Phase 1 binaries or CI. See [docs/architecture.md](docs/architecture.md) for the design rationale.
+PostgreSQL 17 is the source of truth for durable jobs. Redis remains optional for future ephemeral optimization and is not required by the application. See [docs/architecture.md](docs/architecture.md) and [docs/database.md](docs/database.md).
 
 ## Technology stack
 
@@ -25,7 +25,7 @@ PostgreSQL 17 is reserved as the future source of truth for durable jobs. Redis 
 - Axum HTTP framework
 - Serde JSON models
 - `tracing` structured application logs
-- PostgreSQL 17 and Redis 7 through Docker Compose
+- Native PostgreSQL 17; Docker Compose is an optional legacy alternative
 - GitHub Actions CI
 
 ## Requirements
@@ -33,7 +33,8 @@ PostgreSQL 17 is reserved as the future source of truth for durable jobs. Redis 
 - Git
 - Rust installed through Rustup, including rustfmt and Clippy
 - On Windows: Visual Studio 2022 Build Tools with **Desktop development with C++** (MSVC toolchain and Windows SDK)
-- Docker Desktop with Compose v2 for local infrastructure
+- Native PostgreSQL 17
+- Docker Desktop is not required
 - PowerShell 7 recommended for the smoke test
 
 Windows installation options:
@@ -42,7 +43,7 @@ Windows installation options:
 winget install --id Rustlang.Rustup -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
   --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-winget install --id Docker.DockerDesktop -e
+winget install --id PostgreSQL.PostgreSQL.17 -e
 ```
 
 Restart the terminal after installation, then verify with the commands in [docs/development.md](docs/development.md).
@@ -52,15 +53,14 @@ Restart the terminal after installation, then verify with the commands in [docs/
 From the repository root:
 
 ```powershell
-Copy-Item .env.example .env   # only when .env does not already exist
 rustup show
 cargo build --workspace
-docker compose config
-docker compose up -d
-docker compose ps
+.\scripts\setup-postgres.ps1
 ```
 
-The checked-in example uses development-only credentials. Choose a different `POSTGRES_PASSWORD` and update `DATABASE_URL` to match if the environment is exposed beyond local development. Local `.env` files are ignored by Git.
+The setup script creates an isolated cluster under ignored `work/`, binds it only to `127.0.0.1:55432`, creates separate development and test databases, generates a random password, enables SCRAM authentication, and writes credentials only to ignored `.env`. It does not alter unrelated PostgreSQL services.
+
+On later sessions, use `.\scripts\start-postgres.ps1` and `.\scripts\stop-postgres.ps1`.
 
 ## Run the services
 
@@ -95,7 +95,22 @@ Response:
 }
 ```
 
-This is a process liveness check, not a database readiness or job-processing guarantee.
+This is process liveness only. `GET /health/ready` separately verifies PostgreSQL connectivity; neither endpoint claims distributed execution is enabled yet.
+
+Create a durable job:
+
+```powershell
+$headers = @{ "Idempotency-Key" = "example-report-001" }
+$body = @{
+  job_type = "report.generate"
+  queue_name = "reports"
+  payload = @{ values = @(4, 8, 15, 16, 23, 42) }
+  max_attempts = 3
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/v1/jobs `
+  -Headers $headers -ContentType application/json -Body $body
+```
 
 With the API running, execute the end-to-end route smoke test:
 
@@ -116,14 +131,14 @@ cargo test --workspace
 cargo build --workspace
 ```
 
-## Infrastructure checks
+## PostgreSQL check
 
 ```powershell
-docker compose exec postgres psql -U relayforge -d relayforge -c "SELECT current_database(), current_user;"
-docker compose exec redis redis-cli ping
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" $env:DATABASE_URL `
+  -c "SELECT current_database(), current_user, version();"
 ```
 
-Use `docker compose down` to stop containers. Do not add `--volumes` unless intentionally deleting local PostgreSQL data.
+`compose.yaml` remains an optional alternative. Docker is not required by the application, tests, CI, or primary development workflow.
 
 ## Environment variables
 
@@ -132,27 +147,34 @@ Use `docker compose down` to stop containers. Do not add `--volumes` unless inte
 | `APP_ENV` | `development` | Environment label included in non-sensitive startup logs |
 | `API_ADDR` | `127.0.0.1:3000` | API listen socket; must be a valid IP socket address |
 | `RUST_LOG` | `info` | `tracing` filter directive |
-| `POSTGRES_PASSWORD` | `dev_only_change_me` | Local Compose PostgreSQL password |
-| `DATABASE_URL` | `postgres://relayforge:...@127.0.0.1:5432/relayforge` | Reserved for Phase 2 database access |
-| `REDIS_URL` | `redis://127.0.0.1:6379` | Reserved for future Redis access |
+| `POSTGRES_PASSWORD` | generated locally | Native or optional Compose PostgreSQL password |
+| `POSTGRES_PORT` | `55432` | Isolated native PostgreSQL host port |
+| `DATABASE_URL` | `postgres://relayforge_app:...@127.0.0.1:55432/relayforge_dev` | Development database connection |
+| `TEST_DATABASE_URL` | `postgres://relayforge_app:...@127.0.0.1:55432/relayforge_test` | Dedicated integration-test database |
+| `DATABASE_MAX_CONNECTIONS` | `10` | Maximum API PostgreSQL pool size |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | Optional future optimization; not required |
 | `WORKER_HEARTBEAT_SECS` | `5` | Positive integer heartbeat interval in seconds |
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 1)
+## Current capabilities (Phase 2)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
 - Independently runnable Tokio worker heartbeat
 - Validated configuration and local `.env` loading
 - Structured logs and graceful Ctrl+C shutdown
-- Unit, configuration, and route tests
-- Local PostgreSQL/Redis Compose definition with health checks
+- Native PostgreSQL setup/start/stop scripts and optional Compose definition
+- Versioned SQL migrations with durable jobs and attempt history
+- Job submission, listing, retrieval, filtering, and attempt-history APIs
+- Database-enforced idempotency with concurrent duplicate protection
+- Separate PostgreSQL readiness and process-only liveness endpoints
+- Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 
 ## Planned capabilities
 
-Durable job schemas, database migrations, enqueue APIs, claiming semantics, retries, dead-letter queues, idempotency, webhook delivery, authentication, multi-tenancy, metrics, tracing, a dashboard, load testing, and production deployment are planned—not implemented. See [docs/roadmap.md](docs/roadmap.md).
+Distributed claiming, retries, dead-letter processing, webhook delivery, authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

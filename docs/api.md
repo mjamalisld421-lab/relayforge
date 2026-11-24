@@ -1,0 +1,42 @@
+# HTTP API
+
+All Phase 2 job routes are under `/api/v1`. JSON errors have a stable `{ "error": { "code", "message" } }` envelope. Every response includes `x-request-id`; a UUID is generated when the request does not provide one.
+
+## Health
+
+- `GET /health/live`: process liveness only; independent of PostgreSQL.
+- `GET /health/ready`: executes a lightweight PostgreSQL query and returns 200 only when the database is reachable.
+
+## Jobs
+
+### Create
+
+`POST /api/v1/jobs`
+
+```json
+{
+  "job_type": "report.generate",
+  "queue_name": "reports",
+  "payload": { "values": [4, 8, 15, 16, 23, 42] },
+  "priority": 10,
+  "max_attempts": 3
+}
+```
+
+Optional `scheduled_at` is an RFC 3339 timestamp. `priority` ranges from -100 to 100 and `max_attempts` from 1 to 100. Identifiers accept letters, numbers, dots, underscores, and hyphens. Payloads are limited to 256 KiB within a 1 MiB request-body limit.
+
+Send `Idempotency-Key` for safe retry. The first request returns 201. An equivalent retry returns 200 with the original job. Reusing the key for different normalized request fields returns 409. A partial unique PostgreSQL index and transaction-safe `INSERT ... ON CONFLICT` protect concurrent requests.
+
+### List
+
+`GET /api/v1/jobs?status=QUEUED&queue_name=reports&limit=25&offset=0`
+
+Results are ordered by `created_at DESC, id DESC`. Limit ranges from 1 to 100.
+
+### Details and attempts
+
+- `GET /api/v1/jobs/{id}`
+- `GET /api/v1/jobs/{id}/attempts`
+
+The attempts endpoint returns an empty array for a known job with no executions and 404 for an unknown job.
+

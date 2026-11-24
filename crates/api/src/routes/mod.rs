@@ -1,9 +1,30 @@
 mod health;
+mod jobs;
 
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    extract::DefaultBodyLimit,
+    routing::{get, post},
+};
+use tower_http::{
+    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
+    trace::TraceLayer,
+};
 
-pub fn router() -> Router {
-    Router::new().route("/health/live", get(health::live))
+use crate::state::AppState;
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health/live", get(health::live))
+        .route("/health/ready", get(health::ready))
+        .route("/api/v1/jobs", post(jobs::create).get(jobs::list))
+        .route("/api/v1/jobs/{id}", get(jobs::get))
+        .route("/api/v1/jobs/{id}/attempts", get(jobs::attempts))
+        .with_state(state)
+        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .layer(TraceLayer::new_for_http())
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
 }
 
 #[cfg(test)]
@@ -17,10 +38,20 @@ mod tests {
     use tower::ServiceExt;
 
     use super::router;
+    use crate::state::AppState;
+    use relayforge_storage::{JobRepository, connect_lazy};
+
+    fn test_router() -> axum::Router {
+        let pool = connect_lazy("postgres://localhost/relayforge_test", 1)
+            .expect("test database URL should parse");
+        router(AppState {
+            jobs: JobRepository::new(pool),
+        })
+    }
 
     #[tokio::test]
     async fn liveness_returns_expected_json() {
-        let response = router()
+        let response = test_router()
             .oneshot(
                 Request::builder()
                     .uri("/health/live")
@@ -50,7 +81,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_route_returns_not_found() {
-        let response = router()
+        let response = test_router()
             .oneshot(
                 Request::builder()
                     .uri("/does-not-exist")

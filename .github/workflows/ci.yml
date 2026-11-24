@@ -23,6 +23,15 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Start native PostgreSQL
+        shell: bash
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE relayforge_app LOGIN PASSWORD 'ci_test_password';
+          CREATE DATABASE relayforge_test OWNER relayforge_app;
+          SQL
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -31,6 +40,8 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+        env:
+          TEST_DATABASE_URL: postgres://relayforge_app:ci_test_password@127.0.0.1:5432/relayforge_test
 
       - name: Build workspace
         run: cargo build --workspace --locked

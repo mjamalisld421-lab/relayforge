@@ -2,7 +2,7 @@
 
 ## Environment setup
 
-Install Git, Rustup, Visual Studio C++ Build Tools, Docker Desktop, and PowerShell 7. On Windows, Rust's default MSVC target requires both the MSVC linker and a Windows SDK; Rustup alone is not sufficient.
+Install Git, Rustup, Visual Studio C++ Build Tools, PostgreSQL 17, and PowerShell 7. Docker is not required. On Windows, Rust's default MSVC target requires both the MSVC linker and a Windows SDK; Rustup alone is not sufficient.
 
 Verify the environment:
 
@@ -11,8 +11,7 @@ rustc --version
 cargo --version
 rustup --version
 rustup component list --installed
-docker --version
-docker compose version
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" --version
 git --version
 ```
 
@@ -22,10 +21,10 @@ The installed Rust components should include `rustfmt` and `clippy`. Add them if
 rustup component add rustfmt clippy
 ```
 
-Clone the repository, then create local configuration only when it is absent:
+Clone the repository, then initialize the isolated database and local configuration:
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\scripts\setup-postgres.ps1
 ```
 
 Never commit `.env`. If changing the local PostgreSQL password, keep `POSTGRES_PASSWORD` and the password segment of `DATABASE_URL` consistent.
@@ -44,19 +43,16 @@ cargo check --workspace
 cargo test --workspace
 cargo build --workspace
 
-# Infrastructure
-docker compose config
-docker compose up -d
-docker compose ps
-docker compose logs postgres redis
-docker compose down
+# Native PostgreSQL
+.\scripts\start-postgres.ps1
+.\scripts\stop-postgres.ps1
 ```
 
-Do not use `docker compose down --volumes` during normal development because it deletes the PostgreSQL named volume.
+`compose.yaml` is optional legacy configuration. Do not run it on the same host port as the native project cluster.
 
 ## Testing requirements
 
-Every change should be formatted and pass Clippy with warnings denied. New behavior needs a focused test at the lowest useful level. Router tests should exercise the in-memory `Router`; use the PowerShell smoke test for a running process. Phase 1 tests intentionally require neither PostgreSQL nor Redis, keeping CI deterministic.
+Every change should be formatted and pass Clippy with warnings denied. New behavior needs a focused test at the lowest useful level. Router tests exercise the in-memory `Router`; PostgreSQL integration tests use only `TEST_DATABASE_URL`. Never point that variable at a shared or production database.
 
 ## Debugging
 
@@ -72,7 +68,7 @@ If API startup fails, validate `API_ADDR` and check whether the port is already 
 Get-NetTCPConnection -LocalPort 3000 -ErrorAction SilentlyContinue
 ```
 
-Use a different local address such as `API_ADDR=127.0.0.1:3001` rather than stopping an unrelated process. If Compose reports occupied ports, inspect ports 5432 and 6379 before changing `compose.yaml`; do not disrupt an existing database. A project-specific override file can safely map alternative host ports later, but matching URLs must also be updated.
+Use a different local address such as `API_ADDR=127.0.0.1:3001` rather than stopping an unrelated process. The project database defaults to port 55432 specifically to avoid common PostgreSQL installations on 5432/5433. Change the script port and both connection URLs together if it is occupied.
 
 For dependency or type errors, start with `cargo check --workspace`. For a backtrace from an unexpected failure:
 
@@ -85,7 +81,7 @@ cargo test --workspace
 
 - `rustc` not found: restart the terminal after Rustup installation and confirm `%USERPROFILE%\.cargo\bin` is on `PATH`.
 - `link.exe` missing or linker errors: install the Visual Studio 2022 **Desktop development with C++** workload and Windows SDK, then open a new terminal.
-- Docker command missing: start Docker Desktop and enable WSL 2 or Hyper-V as supported by the machine.
+- PostgreSQL command missing: install the official PostgreSQL 17 Windows package or pass the scripts' `-PostgresBin` option.
 - Script execution blocked: invoke the smoke test with `pwsh -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1`; do not weaken the machine-wide policy.
 - Port conflict: inspect ownership with `Get-NetTCPConnection`; prefer alternate project ports rather than terminating unknown processes.
 

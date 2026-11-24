@@ -4,15 +4,15 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: relayforge
-      POSTGRES_USER: relayforge
+      POSTGRES_DB: relayforge_dev
+      POSTGRES_USER: relayforge_app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U relayforge -d relayforge"]
+      test: ["CMD-SHELL", "pg_isready -U relayforge_app -d relayforge_dev"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -1,16 +1,27 @@
 mod config;
+mod error;
 mod routes;
+mod state;
 
 use anyhow::{Context, Result};
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
 
-use crate::config::ApiConfig;
+use crate::{config::ApiConfig, state::AppState};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let config = ApiConfig::from_env().context("failed to load API configuration")?;
     init_tracing()?;
+    let pool = relayforge_storage::connect(&config.database_url, config.database_max_connections)
+        .await
+        .context("failed to connect to PostgreSQL")?;
+    relayforge_storage::migrate(&pool)
+        .await
+        .context("failed to run database migrations")?;
+    let state = AppState {
+        jobs: relayforge_storage::JobRepository::new(pool),
+    };
 
     let listener = TcpListener::bind(config.api_addr)
         .await
@@ -23,7 +34,7 @@ async fn main() -> Result<()> {
         "API started"
     );
 
-    axum::serve(listener, routes::router())
+    axum::serve(listener, routes::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("API server failed")?;

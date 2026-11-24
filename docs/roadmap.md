@@ -4,7 +4,7 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 1. Rust Foundations & Setup
 
-**Status:** application implementation and Rust quality checks are complete. Docker runtime checks remain pending on machines where Docker is unavailable; Phase 1 is not marked fully complete until those infrastructure checks pass.
+**Status:** complete under the revised non-Docker infrastructure policy.
 
 - Cargo workspace with API, worker, and shared crates
 - Validated environment configuration
@@ -16,11 +16,13 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 2. Core Backend & Database
 
-- Design the job state machine and PostgreSQL schema
-- Add versioned migrations and SQLx compile-time checked queries
-- Introduce connection pooling and a truthful readiness endpoint
-- Implement enqueue, fetch, and list APIs with validation
-- Establish durable idempotency semantics
+**Status:** complete and verified against native PostgreSQL 17.11.
+
+- Durable job and attempt schema with database invariants and indexes
+- Versioned SQLx migrations and pooled PostgreSQL access
+- Liveness/readiness separation and request correlation IDs
+- Validated enqueue, fetch, list, filter, pagination, and attempt APIs
+- Database-enforced idempotency with concurrent race verification
 
 ## 3. Distributed Job Engine
 
