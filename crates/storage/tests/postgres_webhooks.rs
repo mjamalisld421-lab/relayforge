@@ -8,6 +8,8 @@ use relayforge_storage::{
 use serde_json::json;
 use uuid::Uuid;
 
+const WORKSPACE_ID: Uuid = Uuid::from_u128(1);
+
 #[tokio::test]
 async fn publishing_is_atomic_idempotent_and_replayable() {
     dotenvy::dotenv().ok();
@@ -31,6 +33,7 @@ async fn publishing_is_atomic_idempotent_and_replayable() {
     let endpoint = repository
         .create_endpoint(CreateEndpoint {
             id: Uuid::now_v7(),
+            workspace_id: WORKSPACE_ID,
             name: "billing receiver".to_owned(),
             url: "https://hooks.example.com/events".to_owned(),
             enabled: true,
@@ -43,6 +46,7 @@ async fn publishing_is_atomic_idempotent_and_replayable() {
     let event_id = Uuid::now_v7();
     let input = PublishEvent {
         id: event_id,
+        workspace_id: WORKSPACE_ID,
         event_id: "evt-durable-1".to_owned(),
         event_type: "invoice.paid".to_owned(),
         data: json!({"invoice": "inv_1"}),
@@ -92,13 +96,13 @@ async fn publishing_is_atomic_idempotent_and_replayable() {
         .await
         .expect("dead-letter attempt");
     let dead = repository
-        .get_delivery(delivery.id)
+        .get_delivery(WORKSPACE_ID, delivery.id)
         .await
         .expect("lookup")
         .expect("delivery");
     assert_eq!(dead.status, WebhookDeliveryStatus::DeadLetter);
     let replay = repository
-        .replay_delivery(dead.id, 5)
+        .replay_delivery(WORKSPACE_ID, dead.id, 5)
         .await
         .expect("replay")
         .expect("dead delivery can replay");

@@ -66,6 +66,7 @@ impl std::error::Error for ParseJobStatusError {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
     pub id: Uuid,
+    pub workspace_id: Uuid,
     pub job_type: String,
     pub queue_name: String,
     pub payload: Value,

@@ -11,6 +11,7 @@ use crate::StorageError;
 #[derive(Debug, Clone)]
 pub struct CreateEndpoint {
     pub id: Uuid,
+    pub workspace_id: Uuid,
     pub name: String,
     pub url: String,
     pub enabled: bool,
@@ -22,6 +23,7 @@ pub struct CreateEndpoint {
 #[derive(Debug, Clone)]
 pub struct PublishEvent {
     pub id: Uuid,
+    pub workspace_id: Uuid,
     pub event_id: String,
     pub event_type: String,
     pub data: Value,
@@ -76,13 +78,14 @@ impl WebhookRepository {
         sqlx::query_as::<_, EndpointRow>(
             r#"
             INSERT INTO webhook_endpoints (
-                id, name, url, enabled, event_types, encrypted_secret, secret_nonce
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                id, workspace_id, name, url, enabled, event_types, encrypted_secret, secret_nonce
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id, name, url, enabled, event_types, secret_version,
                       created_at, updated_at, archived_at
             "#,
         )
         .bind(input.id)
+        .bind(input.workspace_id)
         .bind(input.name)
         .bind(input.url)
         .bind(input.enabled)
@@ -95,15 +98,19 @@ impl WebhookRepository {
         .map_err(Into::into)
     }
 
-    pub async fn list_endpoints(&self) -> Result<Vec<WebhookEndpoint>, StorageError> {
+    pub async fn list_endpoints(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<WebhookEndpoint>, StorageError> {
         Ok(sqlx::query_as::<_, EndpointRow>(
             r#"
             SELECT id, name, url, enabled, event_types, secret_version,
                    created_at, updated_at, archived_at
-            FROM webhook_endpoints WHERE archived_at IS NULL
+            FROM webhook_endpoints WHERE workspace_id=$1 AND archived_at IS NULL
             ORDER BY created_at DESC, id DESC
             "#,
         )
+        .bind(workspace_id)
         .fetch_all(&self.pool)
         .await?
         .into_iter()
@@ -111,14 +118,19 @@ impl WebhookRepository {
         .collect())
     }
 
-    pub async fn get_endpoint(&self, id: Uuid) -> Result<Option<WebhookEndpoint>, StorageError> {
+    pub async fn get_endpoint(
+        &self,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<WebhookEndpoint>, StorageError> {
         Ok(sqlx::query_as::<_, EndpointRow>(
             r#"
             SELECT id, name, url, enabled, event_types, secret_version,
                    created_at, updated_at, archived_at
-            FROM webhook_endpoints WHERE id = $1 AND archived_at IS NULL
+            FROM webhook_endpoints WHERE workspace_id=$1 AND id = $2 AND archived_at IS NULL
             "#,
         )
+        .bind(workspace_id)
         .bind(id)
         .fetch_optional(&self.pool)
         .await?
@@ -127,6 +139,7 @@ impl WebhookRepository {
 
     pub async fn update_endpoint(
         &self,
+        workspace_id: Uuid,
         id: Uuid,
         name: &str,
         url: &str,
@@ -135,12 +148,13 @@ impl WebhookRepository {
     ) -> Result<Option<WebhookEndpoint>, StorageError> {
         Ok(sqlx::query_as::<_, EndpointRow>(
             r#"
-            UPDATE webhook_endpoints SET name = $2, url = $3, enabled = $4, event_types = $5
-            WHERE id = $1 AND archived_at IS NULL
+            UPDATE webhook_endpoints SET name = $3, url = $4, enabled = $5, event_types = $6
+            WHERE workspace_id=$1 AND id = $2 AND archived_at IS NULL
             RETURNING id, name, url, enabled, event_types, secret_version,
                       created_at, updated_at, archived_at
             "#,
         )
+        .bind(workspace_id)
         .bind(id)
         .bind(name)
         .bind(url)
@@ -151,14 +165,19 @@ impl WebhookRepository {
         .map(Into::into))
     }
 
-    pub async fn archive_endpoint(&self, id: Uuid) -> Result<bool, StorageError> {
+    pub async fn archive_endpoint(
+        &self,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<bool, StorageError> {
         Ok(sqlx::query(
-            "UPDATE webhook_endpoints SET enabled = FALSE, archived_at = CURRENT_TIMESTAMP WHERE id = $1 AND archived_at IS NULL"
-        ).bind(id).execute(&self.pool).await?.rows_affected() == 1)
+            "UPDATE webhook_endpoints SET enabled = FALSE, archived_at = CURRENT_TIMESTAMP WHERE workspace_id=$1 AND id = $2 AND archived_at IS NULL"
+        ).bind(workspace_id).bind(id).execute(&self.pool).await?.rows_affected() == 1)
     }
 
     pub async fn rotate_secret(
         &self,
+        workspace_id: Uuid,
         id: Uuid,
         encrypted_secret: &[u8],
         nonce: &[u8],
@@ -166,12 +185,13 @@ impl WebhookRepository {
         Ok(sqlx::query_as::<_, EndpointRow>(
             r#"
             UPDATE webhook_endpoints SET
-                encrypted_secret = $2, secret_nonce = $3, secret_version = secret_version + 1
-            WHERE id = $1 AND archived_at IS NULL
+                encrypted_secret = $3, secret_nonce = $4, secret_version = secret_version + 1
+            WHERE workspace_id=$1 AND id = $2 AND archived_at IS NULL
             RETURNING id, name, url, enabled, event_types, secret_version,
                       created_at, updated_at, archived_at
             "#,
         )
+        .bind(workspace_id)
         .bind(id)
         .bind(encrypted_secret)
         .bind(nonce)
@@ -182,15 +202,22 @@ impl WebhookRepository {
 
     pub async fn publish(&self, input: PublishEvent) -> Result<PublishEventOutcome, StorageError> {
         let mut tx = self.pool.begin().await?;
+        let webhook_limit: i32 = sqlx::query_scalar(
+            "SELECT webhook_limit_per_day FROM workspaces WHERE id=$1 AND archived_at IS NULL FOR UPDATE",
+        )
+        .bind(input.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
         let inserted = sqlx::query_as::<_, EventRow>(
             r#"
-            INSERT INTO webhook_events (id, event_id, event_type, data, payload_bytes)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (event_id) DO NOTHING
+            INSERT INTO webhook_events (id, workspace_id, event_id, event_type, data, payload_bytes)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (workspace_id, event_id) DO NOTHING
             RETURNING id, event_id, event_type, data, created_at
             "#,
         )
         .bind(input.id)
+        .bind(input.workspace_id)
         .bind(&input.event_id)
         .bind(&input.event_type)
         .bind(&input.data)
@@ -199,8 +226,8 @@ impl WebhookRepository {
         .await?;
         if inserted.is_none() {
             let existing = sqlx::query_as::<_, ExistingEventRow>(
-                "SELECT id, event_id, event_type, data, created_at, payload_bytes FROM webhook_events WHERE event_id = $1 FOR UPDATE"
-            ).bind(&input.event_id).fetch_one(&mut *tx).await?;
+                "SELECT id, event_id, event_type, data, created_at, payload_bytes FROM webhook_events WHERE workspace_id=$1 AND event_id = $2 FOR UPDATE"
+            ).bind(input.workspace_id).bind(&input.event_id).fetch_one(&mut *tx).await?;
             if existing.event.event_type != input.event_type
                 || existing.event.data != input.data
                 || existing.payload_bytes != input.payload_bytes
@@ -219,39 +246,51 @@ impl WebhookRepository {
         let endpoint_ids = sqlx::query_scalar::<_, Uuid>(
             r#"
             SELECT id FROM webhook_endpoints
-            WHERE enabled = TRUE AND archived_at IS NULL
-              AND event_types @> ARRAY[$1]::text[]
+            WHERE workspace_id=$1 AND enabled = TRUE AND archived_at IS NULL
+              AND event_types @> ARRAY[$2]::text[]
             ORDER BY id
             "#,
         )
+        .bind(input.workspace_id)
         .bind(&input.event_type)
         .fetch_all(&mut *tx)
         .await?;
+        let delivery_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM webhook_deliveries WHERE workspace_id=$1 AND created_at>=date_trunc('day',CURRENT_TIMESTAMP)",
+        )
+        .bind(input.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if delivery_count + endpoint_ids.len() as i64 > i64::from(webhook_limit) {
+            return Err(StorageError::QuotaExceeded("daily webhook delivery limit"));
+        }
         let mut deliveries = Vec::with_capacity(endpoint_ids.len());
         for endpoint_id in endpoint_ids {
             let job_id = Uuid::now_v7();
             let delivery_id = Uuid::now_v7();
             sqlx::query(
                 r#"
-                INSERT INTO jobs (id, job_type, queue_name, payload, max_attempts)
-                VALUES ($1, 'webhook.deliver', 'webhooks', $2, $3)
+                INSERT INTO jobs (id, workspace_id, job_type, queue_name, payload, max_attempts)
+                VALUES ($1, $2, 'webhook.deliver', 'webhooks', $3, $4)
                 "#,
             )
             .bind(job_id)
+            .bind(input.workspace_id)
             .bind(serde_json::json!({"delivery_id": delivery_id}))
             .bind(input.max_attempts)
             .execute(&mut *tx)
             .await?;
             let delivery = sqlx::query_as::<_, DeliveryRow>(
                 r#"
-                INSERT INTO webhook_deliveries (id, event_id, endpoint_id, job_id)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO webhook_deliveries (id, workspace_id, event_id, endpoint_id, job_id)
+                VALUES ($1, $2, $3, $4, $5)
                 RETURNING id, event_id, endpoint_id, job_id, status::text AS status,
                           attempt_count, last_status_code, last_error, delivered_at,
                           created_at, updated_at
                 "#,
             )
             .bind(delivery_id)
+            .bind(input.workspace_id)
             .bind(event.id)
             .bind(endpoint_id)
             .bind(job_id)
@@ -342,15 +381,20 @@ impl WebhookRepository {
         Ok(())
     }
 
-    pub async fn list_deliveries(&self, limit: i64) -> Result<Vec<WebhookDelivery>, StorageError> {
+    pub async fn list_deliveries(
+        &self,
+        workspace_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<WebhookDelivery>, StorageError> {
         sqlx::query_as::<_, DeliveryRow>(
             r#"
             SELECT id, event_id, endpoint_id, job_id, status::text AS status,
                    attempt_count, last_status_code, last_error, delivered_at,
                    created_at, updated_at
-            FROM webhook_deliveries ORDER BY created_at DESC, id DESC LIMIT $1
+            FROM webhook_deliveries WHERE workspace_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2
             "#,
         )
+        .bind(workspace_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?
@@ -359,15 +403,20 @@ impl WebhookRepository {
         .collect()
     }
 
-    pub async fn get_delivery(&self, id: Uuid) -> Result<Option<WebhookDelivery>, StorageError> {
+    pub async fn get_delivery(
+        &self,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<WebhookDelivery>, StorageError> {
         let row = sqlx::query_as::<_, DeliveryRow>(
             r#"
             SELECT id, event_id, endpoint_id, job_id, status::text AS status,
                    attempt_count, last_status_code, last_error, delivered_at,
                    created_at, updated_at
-            FROM webhook_deliveries WHERE id = $1
+            FROM webhook_deliveries WHERE workspace_id=$1 AND id = $2
             "#,
         )
+        .bind(workspace_id)
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
@@ -376,16 +425,18 @@ impl WebhookRepository {
 
     pub async fn delivery_attempts(
         &self,
+        workspace_id: Uuid,
         id: Uuid,
     ) -> Result<Vec<WebhookDeliveryAttempt>, StorageError> {
         Ok(sqlx::query_as::<_, DeliveryAttemptRow>(
             r#"
             SELECT id, delivery_id, attempt_number, status_code, succeeded,
                    retryable, response_body, error_message, created_at
-            FROM webhook_delivery_attempts WHERE delivery_id = $1 ORDER BY attempt_number
+            FROM webhook_delivery_attempts a WHERE delivery_id = $1 AND EXISTS (SELECT 1 FROM webhook_deliveries d WHERE d.id=a.delivery_id AND d.workspace_id=$2) ORDER BY attempt_number
             "#,
         )
         .bind(id)
+        .bind(workspace_id)
         .fetch_all(&self.pool)
         .await?
         .into_iter()
@@ -395,32 +446,34 @@ impl WebhookRepository {
 
     pub async fn replay_delivery(
         &self,
+        workspace_id: Uuid,
         id: Uuid,
         max_attempts: i32,
     ) -> Result<Option<WebhookDelivery>, StorageError> {
         let mut tx = self.pool.begin().await?;
         let original = sqlx::query_as::<_, ReplayRow>(
-            "SELECT event_id, endpoint_id FROM webhook_deliveries WHERE id = $1 AND status = 'DEAD_LETTER' FOR UPDATE"
-        ).bind(id).fetch_optional(&mut *tx).await?;
+            "SELECT event_id, endpoint_id FROM webhook_deliveries WHERE workspace_id=$1 AND id = $2 AND status = 'DEAD_LETTER' FOR UPDATE"
+        ).bind(workspace_id).bind(id).fetch_optional(&mut *tx).await?;
         let Some(original) = original else {
             return Ok(None);
         };
         let job_id = Uuid::now_v7();
         let delivery_id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO jobs (id, job_type, queue_name, payload, max_attempts) VALUES ($1, 'webhook.deliver', 'webhooks', $2, $3)"
-        ).bind(job_id).bind(serde_json::json!({"delivery_id": delivery_id})).bind(max_attempts)
+            "INSERT INTO jobs (id, workspace_id, job_type, queue_name, payload, max_attempts) VALUES ($1, $2, 'webhook.deliver', 'webhooks', $3, $4)"
+        ).bind(job_id).bind(workspace_id).bind(serde_json::json!({"delivery_id": delivery_id})).bind(max_attempts)
             .execute(&mut *tx).await?;
         let row = sqlx::query_as::<_, DeliveryRow>(
             r#"
-            INSERT INTO webhook_deliveries (id, event_id, endpoint_id, job_id)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO webhook_deliveries (id, workspace_id, event_id, endpoint_id, job_id)
+            VALUES ($1, $2, $3, $4, $5)
             RETURNING id, event_id, endpoint_id, job_id, status::text AS status,
                       attempt_count, last_status_code, last_error, delivered_at,
                       created_at, updated_at
             "#,
         )
         .bind(delivery_id)
+        .bind(workspace_id)
         .bind(original.event_id)
         .bind(original.endpoint_id)
         .bind(job_id)

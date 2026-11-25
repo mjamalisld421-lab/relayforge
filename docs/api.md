@@ -2,6 +2,18 @@
 
 All Phase 2 job routes are under `/api/v1`. JSON errors have a stable `{ "error": { "code", "message" } }` envelope. Every response includes `x-request-id`; a UUID is generated when the request does not provide one.
 
+Operational routes require either the `relayforge_session` cookie or `Authorization: Bearer <api-key>`. Browser mutations also require `X-CSRF-Token`; choose a membership with `X-Workspace-Id`. Cross-tenant resources deliberately return the same 404-style response as missing resources.
+
+## Identity and workspace management
+
+- `POST /api/v1/auth/login`; `POST /api/v1/auth/logout`; `GET /api/v1/auth/me`
+- `POST/GET /api/v1/workspaces`
+- `POST/GET /api/v1/workspace/members`
+- `POST/DELETE /api/v1/workspace/members/{user_id}`
+- `POST/GET /api/v1/api-keys`; `POST /api/v1/api-keys/{id}/revoke`
+
+Login returns a CSRF token and sets an HttpOnly, SameSite=Strict cookie. API-key secrets are returned only by creation. Key listings contain the visible prefix and metadata, never plaintext or hashes.
+
 ## Health
 
 - `GET /health/live`: process liveness only; independent of PostgreSQL.

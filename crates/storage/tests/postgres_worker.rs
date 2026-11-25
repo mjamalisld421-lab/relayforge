@@ -10,9 +10,12 @@ use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+const WORKSPACE_ID: Uuid = Uuid::from_u128(1);
+
 fn new_job(queue: &str, max_attempts: i32) -> NewJob {
     NewJob {
         id: Uuid::now_v7(),
+        workspace_id: WORKSPACE_ID,
         job_type: "report.generate".to_owned(),
         queue_name: queue.to_owned(),
         payload: json!({"values": [1, 2, 3]}),
@@ -92,7 +95,7 @@ async fn worker_claiming_fencing_recovery_retry_and_dead_letter_are_durable() {
             .expect("current completion")
     );
     assert_eq!(
-        jobs.get(race_job.id)
+        jobs.get(WORKSPACE_ID, race_job.id)
             .await
             .expect("get")
             .expect("job")
@@ -140,7 +143,13 @@ async fn worker_claiming_fencing_recovery_retry_and_dead_letter_are_durable() {
             .await
             .unwrap()
     );
-    assert_eq!(jobs.attempts(retry_job.id).await.unwrap().len(), 2);
+    assert_eq!(
+        jobs.attempts(WORKSPACE_ID, retry_job.id)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 
     let dead_job = match jobs.create(new_job("dead", 1)).await.expect("create dead") {
         CreateJobOutcome::Created(job) => job,
@@ -168,18 +177,22 @@ async fn worker_claiming_fencing_recovery_retry_and_dead_letter_are_durable() {
         FailureDisposition::DeadLetter
     );
     assert_eq!(
-        jobs.get(dead_job.id).await.unwrap().unwrap().status,
+        jobs.get(WORKSPACE_ID, dead_job.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
         JobStatus::DeadLetter
     );
     let replayed = jobs
-        .retry_dead_letter(dead_job.id)
+        .retry_dead_letter(WORKSPACE_ID, dead_job.id)
         .await
         .expect("manual retry query")
         .expect("dead-letter job should be replayable");
     assert_eq!(replayed.status, JobStatus::Queued);
     assert_eq!(replayed.max_attempts, 2);
     let cancelled = jobs
-        .request_cancel(dead_job.id)
+        .request_cancel(WORKSPACE_ID, dead_job.id)
         .await
         .expect("cancel query")
         .expect("queued replay should be cancellable");

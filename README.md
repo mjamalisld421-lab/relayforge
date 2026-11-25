@@ -2,7 +2,7 @@
 
 RelayForge is a production-oriented background job processing and webhook delivery platform written in Rust. It is designed to grow into durable, observable infrastructure for submitting asynchronous work, executing it independently, retrying failures, and delivering webhooks safely.
 
-RelayForge now includes a durable PostgreSQL-backed API, distributed worker engine, and reliable signed-webhook subsystem with database-enforced idempotency, atomic job claiming, leases, fencing, retries, crash recovery, and dead-letter handling.
+RelayForge now includes a secure multi-tenant PostgreSQL API, distributed worker engine, and reliable signed-webhook subsystem with session and API-key authentication, RBAC, audit trails, database-enforced idempotency, leases, fencing, retries, and crash recovery.
 
 ## Why RelayForge?
 
@@ -167,10 +167,12 @@ cargo build --workspace
 | `WEBHOOK_MASTER_KEY` | 64 hex characters | AES-256-GCM key for recoverable signing-secret encryption; generate per environment |
 | `ALLOW_PRIVATE_WEBHOOKS` | `false` | Development-only loopback/private receiver escape hatch; rejected in production |
 | `WEBHOOK_TIMEOUT_SECS` | `10` | Total outbound delivery timeout |
+| `BOOTSTRAP_ADMIN_EMAIL` | unset | One-time first-owner email; must be paired with a password and removed after bootstrap |
+| `BOOTSTRAP_ADMIN_PASSWORD` | unset | One-time Argon2id bootstrap password; minimum 12 characters and never committed |
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 4)
+## Current capabilities (Phase 5)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
@@ -191,12 +193,17 @@ Secrets and connection strings are never logged by the application.
 - Exact-byte HMAC-SHA256 delivery signatures, stable identifiers, and idempotency headers
 - SSRF controls with production HTTPS/443 enforcement, IP filtering, DNS pinning, no redirects, and bounded I/O
 - Retry-aware delivery history, dead-letter state, and manual replay
+- Invite-only Argon2id login, opaque revocable sessions, strict cookies, expiration, and CSRF validation
+- Tenant-scoped jobs, events, endpoints, deliveries, attempts, idempotency keys, and mutations
+- Owner/admin/developer/viewer RBAC with guarded role changes and last-owner protection
+- Hashed scoped API keys with prefixes, expiration, last-used tracking, one-time display, and revocation
+- Database-authoritative concurrent rate limits, workspace quotas, and security audit logs
 - Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 
 ## Planned capabilities
 
-Authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
+Metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

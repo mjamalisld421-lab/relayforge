@@ -5,6 +5,8 @@ use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+const WORKSPACE_ID: Uuid = Uuid::from_u128(1);
+
 #[tokio::test]
 async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
     dotenvy::dotenv().ok();
@@ -44,6 +46,7 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
             repository
                 .create(NewJob {
                     id: Uuid::now_v7(),
+                    workspace_id: WORKSPACE_ID,
                     job_type: "data.transform".to_owned(),
                     queue_name: "integration".to_owned(),
                     payload: json!({"records": [{"value": 1}]}),
@@ -81,7 +84,7 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
 
     let job_id = job_id.expect("a job should have been returned");
     let persisted = repository
-        .get(job_id)
+        .get(WORKSPACE_ID, job_id)
         .await
         .expect("get should succeed")
         .expect("job should persist");
@@ -90,6 +93,7 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
     let conflict = repository
         .create(NewJob {
             id: Uuid::now_v7(),
+            workspace_id: WORKSPACE_ID,
             job_type: "data.transform".to_owned(),
             queue_name: "integration".to_owned(),
             payload: json!({"records": [{"value": 999}]}),
@@ -104,11 +108,12 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
 
     let invalid = sqlx::query(
         r#"
-        INSERT INTO jobs (id, job_type, queue_name, payload, max_attempts)
-        VALUES ($1, 'report.generate', 'integration', '{}'::jsonb, 0)
+        INSERT INTO jobs (id, workspace_id, job_type, queue_name, payload, max_attempts)
+        VALUES ($1, $2, 'report.generate', 'integration', '{}'::jsonb, 0)
         "#,
     )
     .bind(Uuid::now_v7())
+    .bind(WORKSPACE_ID)
     .execute(&pool)
     .await;
     assert!(

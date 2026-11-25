@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{auth::AuthContext, error::ApiError, state::AppState};
 
 const DEFAULT_QUEUE: &str = "default";
 const DEFAULT_MAX_ATTEMPTS: i32 = 3;
@@ -50,9 +50,11 @@ pub struct JobListResponse {
 
 pub async fn create(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     headers: HeaderMap,
     Json(request): Json<CreateJobRequest>,
 ) -> Result<(StatusCode, Json<Job>), ApiError> {
+    auth.require_write("jobs:write")?;
     validate_create_request(&request)?;
     let idempotency_key = parse_idempotency_key(&headers)?;
     let fingerprint = idempotency_key.as_ref().map(|_| {
@@ -67,6 +69,7 @@ pub async fn create(
     });
     let new_job = NewJob {
         id: Uuid::now_v7(),
+        workspace_id: auth.identity.workspace_id,
         job_type: request.job_type.trim().to_owned(),
         queue_name: request.queue_name.trim().to_owned(),
         payload: request.payload,
@@ -85,8 +88,10 @@ pub async fn create(
 
 pub async fn list(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListJobsQuery>,
 ) -> Result<Json<JobListResponse>, ApiError> {
+    auth.require_read("jobs:read")?;
     if !(1..=100).contains(&query.limit) {
         return Err(ApiError::Validation(
             "limit must be between 1 and 100".to_owned(),
@@ -108,6 +113,7 @@ pub async fn list(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     let filter = JobListFilter {
+        workspace_id: auth.identity.workspace_id,
         status,
         queue_name,
         limit: query.limit,
@@ -123,11 +129,13 @@ pub async fn list(
 
 pub async fn get(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Job>, ApiError> {
+    auth.require_read("jobs:read")?;
     state
         .jobs
-        .get(id)
+        .get(auth.identity.workspace_id, id)
         .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
@@ -135,22 +143,52 @@ pub async fn get(
 
 pub async fn attempts(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<JobAttempt>>, ApiError> {
-    if state.jobs.get(id).await?.is_none() {
+    auth.require_read("jobs:read")?;
+    if state
+        .jobs
+        .get(auth.identity.workspace_id, id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(state.jobs.attempts(id).await?))
+    Ok(Json(
+        state.jobs.attempts(auth.identity.workspace_id, id).await?,
+    ))
 }
 
 pub async fn cancel(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Job>, ApiError> {
-    if let Some(job) = state.jobs.request_cancel(id).await? {
+    auth.require_write("jobs:write")?;
+    if let Some(job) = state
+        .jobs
+        .request_cancel(auth.identity.workspace_id, id)
+        .await?
+    {
+        state
+            .security
+            .audit(
+                &auth.identity,
+                "job.cancel",
+                "job",
+                Some(&id.to_string()),
+                serde_json::json!({}),
+            )
+            .await?;
         return Ok(Json(job));
     }
-    if state.jobs.get(id).await?.is_none() {
+    if state
+        .jobs
+        .get(auth.identity.workspace_id, id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound);
     }
     Err(ApiError::Conflict(
@@ -160,12 +198,33 @@ pub async fn cancel(
 
 pub async fn retry(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Job>, ApiError> {
-    if let Some(job) = state.jobs.retry_dead_letter(id).await? {
+    auth.require_write("jobs:write")?;
+    if let Some(job) = state
+        .jobs
+        .retry_dead_letter(auth.identity.workspace_id, id)
+        .await?
+    {
+        state
+            .security
+            .audit(
+                &auth.identity,
+                "job.retry",
+                "job",
+                Some(&id.to_string()),
+                serde_json::json!({}),
+            )
+            .await?;
         return Ok(Json(job));
     }
-    if state.jobs.get(id).await?.is_none() {
+    if state
+        .jobs
+        .get(auth.identity.workspace_id, id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound);
     }
     Err(ApiError::Conflict(

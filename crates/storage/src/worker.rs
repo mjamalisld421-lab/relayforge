@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::jobs::{JobRow, StorageError};
 
 const CLAIMED_JOB_COLUMNS: &str = r#"
-    job.id AS id, job.job_type AS job_type, job.queue_name AS queue_name,
+    job.id AS id, job.workspace_id AS workspace_id, job.job_type AS job_type, job.queue_name AS queue_name,
     job.payload AS payload, job.priority AS priority, job.scheduled_at AS scheduled_at,
     job.status::text AS status, job.attempt_count AS attempt_count,
     job.max_attempts AS max_attempts, job.lease_owner AS lease_owner,

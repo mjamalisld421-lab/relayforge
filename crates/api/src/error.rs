@@ -8,6 +8,11 @@ pub enum ApiError {
     NotFound,
     Conflict(String),
     IdempotencyConflict,
+    Unauthorized,
+    Forbidden,
+    RateLimited,
+    QuotaExceeded(String),
+    Internal,
     Storage(StorageError),
 }
 
@@ -29,6 +34,8 @@ impl From<StorageError> for ApiError {
             StorageError::EventConflict => {
                 Self::Conflict("event_id was already used for a different event".to_owned())
             }
+            StorageError::QuotaExceeded(message) => Self::QuotaExceeded(message.to_owned()),
+            StorageError::Conflict(message) => Self::Conflict(message.to_owned()),
             other => Self::Storage(other),
         }
     }
@@ -52,6 +59,29 @@ impl IntoResponse for ApiError {
                 StatusCode::CONFLICT,
                 "IDEMPOTENCY_CONFLICT",
                 "idempotency key was already used for a different request".to_owned(),
+            ),
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "authentication is required or credentials are invalid".to_owned(),
+            ),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "this identity is not permitted to perform the operation".to_owned(),
+            ),
+            Self::RateLimited => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMITED",
+                "request limit exceeded; retry later".to_owned(),
+            ),
+            Self::QuotaExceeded(message) => {
+                (StatusCode::TOO_MANY_REQUESTS, "QUOTA_EXCEEDED", message)
+            }
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "an internal error occurred".to_owned(),
             ),
             Self::Storage(error) => {
                 tracing::error!(error = ?error, "database operation failed");

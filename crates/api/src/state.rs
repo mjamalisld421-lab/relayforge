@@ -1,4 +1,5 @@
 use relayforge_storage::JobRepository;
+use relayforge_storage::SecurityRepository;
 use relayforge_storage::WebhookRepository;
 use relayforge_webhook::SecretCipher;
 
@@ -8,4 +9,6 @@ pub struct AppState {
     pub webhooks: WebhookRepository,
     pub webhook_cipher: SecretCipher,
     pub allow_private_webhooks: bool,
+    pub security: SecurityRepository,
+    pub secure_cookies: bool,
 }

@@ -47,7 +47,7 @@ Redis: future ephemeral coordination shared by API/worker
 
 ## Current limitations
 
-The current system has durable jobs, a real distributed worker engine, PostgreSQL-backed worker heartbeats, and signed webhook delivery. It does not yet include authentication, tenant isolation, rate limiting, a metrics exporter, or the management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
+The current system has durable jobs, a real distributed worker engine, signed webhook delivery, tenant isolation, authentication, RBAC, rate limits, quotas, and audit logs. It does not yet include a metrics exporter or management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
 
 ## Future job-processing design
 

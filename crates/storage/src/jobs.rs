@@ -9,7 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub(crate) const JOB_COLUMNS: &str = r#"
-    id, job_type, queue_name, payload, priority, scheduled_at,
+    id, workspace_id, job_type, queue_name, payload, priority, scheduled_at,
     status::text AS status, attempt_count, max_attempts,
     lease_owner, lease_expires_at, fencing_token, result,
     cancel_requested_at, error_code, error_message, created_at, updated_at
@@ -18,6 +18,7 @@ pub(crate) const JOB_COLUMNS: &str = r#"
 #[derive(Debug, Clone)]
 pub struct NewJob {
     pub id: Uuid,
+    pub workspace_id: Uuid,
     pub job_type: String,
     pub queue_name: String,
     pub payload: Value,
@@ -51,8 +52,9 @@ impl NewJob {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct JobListFilter {
+    pub workspace_id: Uuid,
     pub status: Option<JobStatus>,
     pub queue_name: Option<String>,
     pub limit: i64,
@@ -77,6 +79,12 @@ pub enum StorageError {
     EventConflict,
     #[error("database returned an invalid webhook delivery status: {0}")]
     InvalidDeliveryStatus(String),
+    #[error("database returned an invalid workspace role: {0}")]
+    InvalidRole(String),
+    #[error("workspace quota exceeded: {0}")]
+    QuotaExceeded(&'static str),
+    #[error("resource conflict: {0}")]
+    Conflict(&'static str),
 }
 
 #[derive(Clone)]
@@ -97,20 +105,45 @@ impl JobRepository {
 
     pub async fn create(&self, new_job: NewJob) -> Result<CreateJobOutcome, StorageError> {
         let mut transaction = self.pool.begin().await?;
+        let limits = sqlx::query_as::<_, WorkspaceJobLimits>(
+            "SELECT job_limit_per_day,max_active_jobs FROM workspaces WHERE id=$1 AND archived_at IS NULL FOR UPDATE",
+        )
+        .bind(new_job.workspace_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        let daily_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM jobs WHERE workspace_id=$1 AND created_at>=date_trunc('day',CURRENT_TIMESTAMP)",
+        )
+        .bind(new_job.workspace_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        let active_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM jobs WHERE workspace_id=$1 AND status IN ('QUEUED','RUNNING','RETRY_SCHEDULED')",
+        )
+        .bind(new_job.workspace_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if daily_count >= i64::from(limits.job_limit_per_day) {
+            return Err(StorageError::QuotaExceeded("daily job limit"));
+        }
+        if active_count >= i64::from(limits.max_active_jobs) {
+            return Err(StorageError::QuotaExceeded("active job capacity"));
+        }
         let query = format!(
             r#"
             INSERT INTO jobs (
-                id, job_type, queue_name, payload, priority, scheduled_at,
+                id, workspace_id, job_type, queue_name, payload, priority, scheduled_at,
                 max_attempts, idempotency_key, request_fingerprint
             )
-            VALUES ($1, $2, $3, $4, $5, COALESCE($6, CURRENT_TIMESTAMP), $7, $8, $9)
-            ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+            VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, CURRENT_TIMESTAMP), $8, $9, $10)
+            ON CONFLICT (workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
             RETURNING {JOB_COLUMNS}
             "#
         );
 
         let inserted = sqlx::query_as::<_, JobRow>(&query)
             .bind(new_job.id)
+            .bind(new_job.workspace_id)
             .bind(&new_job.job_type)
             .bind(&new_job.queue_name)
             .bind(&new_job.payload)
@@ -132,9 +165,10 @@ impl JobRepository {
             .as_deref()
             .ok_or(StorageError::IdempotencyConflict)?;
         let existing_query = format!(
-            "SELECT {JOB_COLUMNS}, request_fingerprint FROM jobs WHERE idempotency_key = $1 FOR UPDATE"
+            "SELECT {JOB_COLUMNS}, request_fingerprint FROM jobs WHERE workspace_id = $1 AND idempotency_key = $2 FOR UPDATE"
         );
         let row = sqlx::query_as::<_, ExistingJobRow>(&existing_query)
+            .bind(new_job.workspace_id)
             .bind(key)
             .fetch_one(&mut *transaction)
             .await?;
@@ -147,9 +181,10 @@ impl JobRepository {
         Ok(CreateJobOutcome::Existing(row.job.try_into()?))
     }
 
-    pub async fn get(&self, id: Uuid) -> Result<Option<Job>, StorageError> {
-        let query = format!("SELECT {JOB_COLUMNS} FROM jobs WHERE id = $1");
+    pub async fn get(&self, workspace_id: Uuid, id: Uuid) -> Result<Option<Job>, StorageError> {
+        let query = format!("SELECT {JOB_COLUMNS} FROM jobs WHERE workspace_id = $1 AND id = $2");
         sqlx::query_as::<_, JobRow>(&query)
+            .bind(workspace_id)
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
@@ -159,7 +194,9 @@ impl JobRepository {
 
     pub async fn list(&self, filter: &JobListFilter) -> Result<Vec<Job>, StorageError> {
         let mut query = QueryBuilder::<Postgres>::new(format!("SELECT {JOB_COLUMNS} FROM jobs"));
-        let separated = query.push(" WHERE TRUE");
+        let separated = query
+            .push(" WHERE workspace_id = ")
+            .push_bind(filter.workspace_id);
 
         if let Some(status) = filter.status {
             separated
@@ -185,18 +222,23 @@ impl JobRepository {
             .collect()
     }
 
-    pub async fn attempts(&self, job_id: Uuid) -> Result<Vec<JobAttempt>, StorageError> {
+    pub async fn attempts(
+        &self,
+        workspace_id: Uuid,
+        job_id: Uuid,
+    ) -> Result<Vec<JobAttempt>, StorageError> {
         sqlx::query_as::<_, AttemptRow>(
             r#"
             SELECT id, job_id, attempt_number, worker_id, fencing_token,
                    status::text AS status, started_at, finished_at, result,
                    error_code, error_message
             FROM job_attempts
-            WHERE job_id = $1
+            WHERE job_id = $1 AND EXISTS (SELECT 1 FROM jobs j WHERE j.id=job_attempts.job_id AND j.workspace_id=$2)
             ORDER BY attempt_number ASC
             "#,
         )
         .bind(job_id)
+        .bind(workspace_id)
         .fetch_all(&self.pool)
         .await?
         .into_iter()
@@ -204,7 +246,11 @@ impl JobRepository {
         .collect()
     }
 
-    pub async fn request_cancel(&self, id: Uuid) -> Result<Option<Job>, StorageError> {
+    pub async fn request_cancel(
+        &self,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Job>, StorageError> {
         let query = format!(
             r#"
             UPDATE jobs SET
@@ -221,11 +267,12 @@ impl JobRepository {
                     WHEN status IN ('QUEUED', 'RETRY_SCHEDULED') THEN 'job cancelled before execution'
                     ELSE error_message
                 END
-            WHERE id = $1 AND status IN ('QUEUED', 'RETRY_SCHEDULED', 'RUNNING')
+            WHERE workspace_id = $1 AND id = $2 AND status IN ('QUEUED', 'RETRY_SCHEDULED', 'RUNNING')
             RETURNING {JOB_COLUMNS}
             "#
         );
         sqlx::query_as::<_, JobRow>(&query)
+            .bind(workspace_id)
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
@@ -233,7 +280,11 @@ impl JobRepository {
             .transpose()
     }
 
-    pub async fn retry_dead_letter(&self, id: Uuid) -> Result<Option<Job>, StorageError> {
+    pub async fn retry_dead_letter(
+        &self,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Job>, StorageError> {
         let query = format!(
             r#"
             UPDATE jobs SET
@@ -243,11 +294,12 @@ impl JobRepository {
                 cancel_requested_at = NULL,
                 error_code = NULL,
                 error_message = NULL
-            WHERE id = $1 AND status = 'DEAD_LETTER' AND max_attempts < 100
+            WHERE workspace_id = $1 AND id = $2 AND status = 'DEAD_LETTER' AND max_attempts < 100
             RETURNING {JOB_COLUMNS}
             "#
         );
         sqlx::query_as::<_, JobRow>(&query)
+            .bind(workspace_id)
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
@@ -257,8 +309,15 @@ impl JobRepository {
 }
 
 #[derive(Debug, FromRow)]
+struct WorkspaceJobLimits {
+    job_limit_per_day: i32,
+    max_active_jobs: i32,
+}
+
+#[derive(Debug, FromRow)]
 pub(crate) struct JobRow {
     id: Uuid,
+    workspace_id: Uuid,
     job_type: String,
     queue_name: String,
     payload: Value,
@@ -293,6 +352,7 @@ impl TryFrom<JobRow> for Job {
             .map_err(|_| StorageError::InvalidStatus(row.status.clone()))?;
         Ok(Self {
             id: row.id,
+            workspace_id: row.workspace_id,
             job_type: row.job_type,
             queue_name: row.queue_name,
             payload: row.payload,

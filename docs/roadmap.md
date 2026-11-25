@@ -47,10 +47,12 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 5. Security & Multi-Tenancy
 
-- Tenant isolation model
-- API keys, scoped authorization, rotation, and secure hashing
-- Rate limits, secret management, and security audit events
-- Threat model and abuse controls
+**Status:** complete and verified with live authentication plus PostgreSQL isolation/concurrency tests.
+
+- Invite-only users, expiring/revocable sessions, strict cookies, CSRF, and server-side identity
+- Tenant-scoped repositories and owner/admin/developer/viewer authorization
+- Hashed scoped API keys with one-time disclosure, expiration, usage tracking, and revocation
+- Database-authoritative rate limits, quotas, security audit events, and last-owner protections
 
 ## 6. Monitoring Dashboard
 

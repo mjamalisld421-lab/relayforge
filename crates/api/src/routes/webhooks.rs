@@ -1,5 +1,5 @@
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
 };
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{auth::AuthContext, error::ApiError, state::AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct EndpointRequest {
@@ -58,8 +58,10 @@ pub struct DeliveryListQuery {
 
 pub async fn create_endpoint(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(request): Json<EndpointRequest>,
 ) -> Result<(StatusCode, Json<CreatedEndpointResponse>), ApiError> {
+    auth.require_write("webhooks:write")?;
     validate_endpoint(&state, &request).await?;
     let secret = relayforge_webhook::generate_signing_secret();
     let encrypted = state
@@ -70,6 +72,7 @@ pub async fn create_endpoint(
         .webhooks
         .create_endpoint(CreateEndpoint {
             id: Uuid::now_v7(),
+            workspace_id: auth.identity.workspace_id,
             name: request.name.trim().to_owned(),
             url: request.url.trim().to_owned(),
             enabled: request.enabled,
@@ -77,6 +80,16 @@ pub async fn create_endpoint(
             encrypted_secret: encrypted.ciphertext,
             secret_nonce: encrypted.nonce,
         })
+        .await?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "webhook_endpoint.create",
+            "webhook_endpoint",
+            Some(&endpoint.id.to_string()),
+            serde_json::json!({"name": endpoint.name}),
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -89,17 +102,26 @@ pub async fn create_endpoint(
 
 pub async fn list_endpoints(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
 ) -> Result<Json<Vec<WebhookEndpoint>>, ApiError> {
-    Ok(Json(state.webhooks.list_endpoints().await?))
+    auth.require_read("webhooks:read")?;
+    Ok(Json(
+        state
+            .webhooks
+            .list_endpoints(auth.identity.workspace_id)
+            .await?,
+    ))
 }
 
 pub async fn get_endpoint(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WebhookEndpoint>, ApiError> {
+    auth.require_read("webhooks:read")?;
     state
         .webhooks
-        .get_endpoint(id)
+        .get_endpoint(auth.identity.workspace_id, id)
         .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
@@ -107,13 +129,16 @@ pub async fn get_endpoint(
 
 pub async fn update_endpoint(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
     Json(request): Json<EndpointRequest>,
 ) -> Result<Json<WebhookEndpoint>, ApiError> {
+    auth.require_write("webhooks:write")?;
     validate_endpoint(&state, &request).await?;
     state
         .webhooks
         .update_endpoint(
+            auth.identity.workspace_id,
             id,
             request.name.trim(),
             request.url.trim(),
@@ -127,9 +152,25 @@ pub async fn update_endpoint(
 
 pub async fn delete_endpoint(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if state.webhooks.archive_endpoint(id).await? {
+    auth.require_write("webhooks:write")?;
+    if state
+        .webhooks
+        .archive_endpoint(auth.identity.workspace_id, id)
+        .await?
+    {
+        state
+            .security
+            .audit(
+                &auth.identity,
+                "webhook_endpoint.archive",
+                "webhook_endpoint",
+                Some(&id.to_string()),
+                serde_json::json!({}),
+            )
+            .await?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound)
@@ -138,8 +179,10 @@ pub async fn delete_endpoint(
 
 pub async fn rotate_secret(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RotatedSecretResponse>, ApiError> {
+    auth.require_write("webhooks:write")?;
     let secret = relayforge_webhook::generate_signing_secret();
     let encrypted = state
         .webhook_cipher
@@ -147,9 +190,24 @@ pub async fn rotate_secret(
         .map_err(|error| ApiError::Validation(error.to_string()))?;
     let endpoint = state
         .webhooks
-        .rotate_secret(id, &encrypted.ciphertext, &encrypted.nonce)
+        .rotate_secret(
+            auth.identity.workspace_id,
+            id,
+            &encrypted.ciphertext,
+            &encrypted.nonce,
+        )
         .await?
         .ok_or(ApiError::NotFound)?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "webhook_endpoint.rotate_secret",
+            "webhook_endpoint",
+            Some(&id.to_string()),
+            serde_json::json!({"secret_version": endpoint.secret_version}),
+        )
+        .await?;
     Ok(Json(RotatedSecretResponse {
         endpoint,
         signing_secret: secret,
@@ -158,8 +216,10 @@ pub async fn rotate_secret(
 
 pub async fn publish_event(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(request): Json<PublishEventRequest>,
 ) -> Result<(StatusCode, Json<PublishEventResponse>), ApiError> {
+    auth.require_write("events:publish")?;
     validate_event(&request)?;
     let event_id = request.event_id.trim().to_owned();
     let event_type = request.event_type.trim().to_owned();
@@ -179,6 +239,7 @@ pub async fn publish_event(
         .webhooks
         .publish(PublishEvent {
             id: Uuid::now_v7(),
+            workspace_id: auth.identity.workspace_id,
             event_id,
             event_type,
             data,
@@ -203,23 +264,32 @@ pub async fn publish_event(
 
 pub async fn list_deliveries(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<DeliveryListQuery>,
 ) -> Result<Json<Vec<WebhookDelivery>>, ApiError> {
+    auth.require_read("webhooks:read")?;
     if !(1..=100).contains(&query.limit) {
         return Err(ApiError::Validation(
             "limit must be between 1 and 100".to_owned(),
         ));
     }
-    Ok(Json(state.webhooks.list_deliveries(query.limit).await?))
+    Ok(Json(
+        state
+            .webhooks
+            .list_deliveries(auth.identity.workspace_id, query.limit)
+            .await?,
+    ))
 }
 
 pub async fn get_delivery(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WebhookDelivery>, ApiError> {
+    auth.require_read("webhooks:read")?;
     state
         .webhooks
-        .get_delivery(id)
+        .get_delivery(auth.identity.workspace_id, id)
         .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
@@ -227,22 +297,55 @@ pub async fn get_delivery(
 
 pub async fn delivery_attempts(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<WebhookDeliveryAttempt>>, ApiError> {
-    if state.webhooks.get_delivery(id).await?.is_none() {
+    auth.require_read("webhooks:read")?;
+    if state
+        .webhooks
+        .get_delivery(auth.identity.workspace_id, id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(state.webhooks.delivery_attempts(id).await?))
+    Ok(Json(
+        state
+            .webhooks
+            .delivery_attempts(auth.identity.workspace_id, id)
+            .await?,
+    ))
 }
 
 pub async fn replay_delivery(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<WebhookDelivery>), ApiError> {
-    if let Some(delivery) = state.webhooks.replay_delivery(id, 5).await? {
+    auth.require_write("webhooks:write")?;
+    if let Some(delivery) = state
+        .webhooks
+        .replay_delivery(auth.identity.workspace_id, id, 5)
+        .await?
+    {
+        state
+            .security
+            .audit(
+                &auth.identity,
+                "webhook_delivery.replay",
+                "webhook_delivery",
+                Some(&id.to_string()),
+                serde_json::json!({"new_delivery_id": delivery.id}),
+            )
+            .await?;
         return Ok((StatusCode::CREATED, Json(delivery)));
     }
-    if state.webhooks.get_delivery(id).await?.is_none() {
+    if state
+        .webhooks
+        .get_delivery(auth.identity.workspace_id, id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound);
     }
     Err(ApiError::Conflict(

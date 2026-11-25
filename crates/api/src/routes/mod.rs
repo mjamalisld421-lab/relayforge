@@ -5,6 +5,7 @@ mod webhooks;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
+    middleware,
     routing::{get, post},
 };
 use tower_http::{
@@ -12,12 +13,10 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use crate::state::AppState;
+use crate::{auth, state::AppState};
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/health/live", get(health::live))
-        .route("/health/ready", get(health::ready))
+    let protected = Router::new()
         .route("/api/v1/jobs", post(jobs::create).get(jobs::list))
         .route("/api/v1/jobs/{id}", get(jobs::get))
         .route("/api/v1/jobs/{id}/attempts", get(jobs::attempts))
@@ -51,6 +50,35 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/webhook-deliveries/{id}/replay",
             post(webhooks::replay_delivery),
         )
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/me", get(auth::me))
+        .route(
+            "/api/v1/workspaces",
+            post(auth::create_workspace).get(auth::me),
+        )
+        .route(
+            "/api/v1/workspace/members",
+            post(auth::invite_member).get(auth::list_members),
+        )
+        .route(
+            "/api/v1/workspace/members/{id}",
+            post(auth::change_member_role).delete(auth::remove_member),
+        )
+        .route(
+            "/api/v1/api-keys",
+            post(auth::create_api_key).get(auth::list_api_keys),
+        )
+        .route("/api/v1/api-keys/{id}/revoke", post(auth::revoke_api_key))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    Router::new()
+        .route("/health/live", get(health::live))
+        .route("/health/ready", get(health::ready))
+        .route("/api/v1/auth/login", post(auth::login))
+        .merge(protected)
         .with_state(state)
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(TraceLayer::new_for_http())
@@ -77,10 +105,12 @@ mod tests {
             .expect("test database URL should parse");
         router(AppState {
             jobs: JobRepository::new(pool.clone()),
-            webhooks: relayforge_storage::WebhookRepository::new(pool),
+            webhooks: relayforge_storage::WebhookRepository::new(pool.clone()),
             webhook_cipher: relayforge_webhook::SecretCipher::from_hex(&"11".repeat(32))
                 .expect("test key"),
             allow_private_webhooks: false,
+            security: relayforge_storage::SecurityRepository::new(pool),
+            secure_cookies: false,
         })
     }
 
@@ -127,5 +157,19 @@ mod tests {
             .expect("router should respond");
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn operational_routes_reject_unauthenticated_requests() {
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/jobs")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
