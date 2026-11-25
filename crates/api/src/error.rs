@@ -11,6 +11,7 @@ pub enum ApiError {
     Unauthorized,
     Forbidden,
     RateLimited,
+    ServiceUnavailable,
     QuotaExceeded(String),
     Internal,
     Storage(StorageError),
@@ -74,6 +75,11 @@ impl IntoResponse for ApiError {
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
                 "request limit exceeded; retry later".to_owned(),
+            ),
+            Self::ServiceUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SERVICE_UNAVAILABLE",
+                "a required service is unavailable".to_owned(),
             ),
             Self::QuotaExceeded(message) => {
                 (StatusCode::TOO_MANY_REQUESTS, "QUOTA_EXCEEDED", message)

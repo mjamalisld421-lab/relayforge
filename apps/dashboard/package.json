@@ -6,8 +6,10 @@
     "dev": "next dev --port 3001",
     "build": "next build",
     "start": "next start --port 3001",
+    "start:test": "next start --port 3001",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tailwindcss/postcss": "latest",
@@ -19,6 +21,7 @@
     "tailwindcss": "latest"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",

@@ -490,5 +490,76 @@ mod tests {
         assert!(outcome.retryable);
         assert_eq!(outcome.status_code, Some(429));
         assert_eq!(outcome.retry_after_seconds, Some(17));
+
+        let (url, _) = receiver(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 5\r\nConnection: close\r\n\r\nerror",
+        )
+        .await;
+        let outcome = deliver(DeliveryRequest {
+            url: &url,
+            body: b"{}",
+            secret: b"secret",
+            timestamp: 1,
+            event_id: "evt_3",
+            delivery_id: Uuid::nil(),
+            allow_private_destinations: true,
+            timeout: Duration::from_secs(2),
+        })
+        .await
+        .expect("delivery");
+        assert!(!outcome.success);
+        assert!(outcome.retryable);
+        assert_eq!(outcome.status_code, Some(500));
+    }
+
+    #[tokio::test]
+    async fn delivery_classifies_timeout_and_connection_refusal_as_retryable() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind delayed receiver");
+        let address = listener.local_addr().expect("receiver address");
+        let delayed = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.expect("accept request");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        });
+        let url = format!("http://{address}/webhooks");
+        let outcome = deliver(DeliveryRequest {
+            url: &url,
+            body: b"{}",
+            secret: b"secret",
+            timestamp: 1,
+            event_id: "evt_timeout",
+            delivery_id: Uuid::nil(),
+            allow_private_destinations: true,
+            timeout: Duration::from_millis(50),
+        })
+        .await
+        .expect("timeout should be classified");
+        assert!(!outcome.success);
+        assert!(outcome.retryable);
+        assert!(outcome.error_message.is_some());
+        delayed.await.expect("delayed receiver task");
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("reserve refused address");
+        let address = listener.local_addr().expect("refused address");
+        drop(listener);
+        let url = format!("http://{address}/webhooks");
+        let outcome = deliver(DeliveryRequest {
+            url: &url,
+            body: b"{}",
+            secret: b"secret",
+            timestamp: 1,
+            event_id: "evt_refused",
+            delivery_id: Uuid::nil(),
+            allow_private_destinations: true,
+            timeout: Duration::from_millis(250),
+        })
+        .await
+        .expect("refusal should be classified");
+        assert!(!outcome.success);
+        assert!(outcome.retryable);
+        assert!(outcome.error_message.is_some());
     }
 }

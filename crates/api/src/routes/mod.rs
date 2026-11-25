@@ -19,6 +19,7 @@ use crate::{auth, state::AppState};
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/v1/overview", get(operations::overview))
+        .route("/api/v1/metrics", get(operations::metrics))
         .route("/api/v1/workers", get(operations::workers))
         .route("/api/v1/jobs", post(jobs::create).get(jobs::list))
         .route("/api/v1/jobs/{id}", get(jobs::get))

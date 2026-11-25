@@ -68,20 +68,34 @@ impl WorkerEngine {
                     }
                 }
                 _ = heartbeat.tick() => {
-                    self.repository.heartbeat(&self.config.worker_id, &self.config.queues, self.config.concurrency as i32).await?;
-                    tracing::info!(worker_id = %self.config.worker_id, active_jobs = tasks.len(), "worker heartbeat");
+                    match self.repository.heartbeat(&self.config.worker_id, &self.config.queues, self.config.concurrency as i32).await {
+                        Ok(()) => tracing::info!(worker_id = %self.config.worker_id, active_jobs = tasks.len(), "worker heartbeat"),
+                        Err(error) => tracing::error!(worker_id = %self.config.worker_id, error = %error, "worker heartbeat failed; will retry"),
+                    }
                 }
                 _ = poll.tick() => {
-                    let recovered = self.repository.recover_expired(100).await?;
+                    let recovered = match self.repository.recover_expired(100).await {
+                        Ok(recovered) => recovered,
+                        Err(error) => {
+                            tracing::error!(worker_id = %self.config.worker_id, error = %error, "job poll failed; database may be unavailable; will retry");
+                            continue;
+                        }
+                    };
                     if recovered > 0 {
                         tracing::warn!(worker_id = %self.config.worker_id, recovered, "recovered expired job leases");
                     }
                     while tasks.len() < self.config.concurrency {
-                        let claimed = self.repository.claim_next(
+                        let claimed = match self.repository.claim_next(
                             &self.config.worker_id,
                             &self.config.queues,
                             lease_seconds,
-                        ).await?;
+                        ).await {
+                            Ok(claimed) => claimed,
+                            Err(error) => {
+                                tracing::error!(worker_id = %self.config.worker_id, error = %error, "job claim failed; will retry");
+                                break;
+                            }
+                        };
                         let Some(claimed) = claimed else { break };
                         tracing::info!(
                             worker_id = %self.config.worker_id,
@@ -114,7 +128,9 @@ impl WorkerEngine {
         {
             tracing::warn!(worker_id = %self.config.worker_id, "shutdown grace elapsed; active tasks will rely on lease recovery");
         }
-        self.repository.mark_stopped(&self.config.worker_id).await?;
+        if let Err(error) = self.repository.mark_stopped(&self.config.worker_id).await {
+            tracing::warn!(worker_id = %self.config.worker_id, error = %error, "could not persist stopped marker");
+        }
         Ok(())
     }
 }

@@ -20,6 +20,8 @@ The Cargo workspace contains five focused crates:
 
 PostgreSQL 17 is the source of truth for durable jobs. Redis remains optional for future ephemeral optimization and is not required by the application. See [docs/architecture.md](docs/architecture.md) and [docs/database.md](docs/database.md).
 
+Reliability evidence and operational guidance live in [testing](docs/testing.md), [benchmarks](docs/benchmarks.md), [observability](docs/observability.md), and the [security review](docs/security-review.md).
+
 ## Technology stack
 
 - Rust 2024 edition with the stable toolchain
@@ -146,6 +148,7 @@ Set-Location .\apps\dashboard
 npm run typecheck
 npm run lint
 npm run build
+npm run test:e2e
 ```
 
 ## PostgreSQL check
@@ -188,7 +191,7 @@ npm run build
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 6)
+## Current capabilities (Phase 7)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
@@ -219,6 +222,10 @@ Secrets and connection strings are never logged by the application.
 - Job create/search/filter/detail/cancel/retry workflows plus endpoint, event, and signing-secret operations
 - Same-origin dashboard API proxy, accessible loading/error/empty states, and clearly isolated safe demo
 - Dashboard type-check, lint, and production-build gates in CI
+- Authenticated Prometheus metrics for durable job, retry, dead-letter, execution, and webhook state
+- Genuine Chromium desktop/mobile tests plus guarded database-outage and worker-crash drills
+- Reproducible local benchmark harness and documented 100-job one/two/four-worker baseline
+- RustSec and npm dependency audits with explicit transitive-risk disposition
 - Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 

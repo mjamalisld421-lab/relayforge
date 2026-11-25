@@ -69,3 +69,11 @@ jobs:
         run: npm run build
         working-directory: apps/dashboard
 
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/dashboard
+
+      - name: Run dashboard browser tests
+        run: npm run test:e2e
+        working-directory: apps/dashboard
+

@@ -66,10 +66,13 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 7. Testing & Performance
 
-- Integration and end-to-end suites with isolated infrastructure
-- Property tests for state transitions and failure injection
-- Load tests, profiling, capacity targets, and regression baselines
-- Observability validation and recovery drills
+**Status:** complete with local Rust/PostgreSQL/Playwright runs, controlled failure drills, dependency review, and an honest 100-job benchmark baseline.
+
+- Integration and browser end-to-end suites with isolated infrastructure
+- Controlled database interruption, process crash recovery, fencing, and webhook fault injection
+- Reproducible local benchmark harness and documented limitations
+- Authenticated Prometheus-compatible durable operational metrics
+- RustSec and npm dependency review with accepted risks recorded
 
 ## 8. Deployment & Portfolio
 
