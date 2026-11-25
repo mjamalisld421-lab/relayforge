@@ -13,6 +13,7 @@ const DEFAULT_RETRY_BASE_SECS: u64 = 2;
 const DEFAULT_RETRY_MAX_SECS: u64 = 300;
 const DEFAULT_CONCURRENCY: usize = 4;
 const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
+const DEFAULT_WEBHOOK_TIMEOUT_SECS: u64 = 10;
 
 #[derive(Clone)]
 pub struct WorkerConfig {
@@ -29,6 +30,9 @@ pub struct WorkerConfig {
     pub shutdown_grace: Duration,
     pub retry_base: Duration,
     pub retry_max: Duration,
+    pub webhook_master_key: String,
+    pub allow_private_webhooks: bool,
+    pub webhook_timeout: Duration,
 }
 
 #[derive(Default)]
@@ -46,6 +50,9 @@ pub struct WorkerConfigInput<'a> {
     pub shutdown_grace_secs: Option<&'a str>,
     pub retry_base_secs: Option<&'a str>,
     pub retry_max_secs: Option<&'a str>,
+    pub webhook_master_key: Option<&'a str>,
+    pub allow_private_webhooks: Option<&'a str>,
+    pub webhook_timeout_secs: Option<&'a str>,
 }
 
 impl WorkerConfig {
@@ -65,6 +72,9 @@ impl WorkerConfig {
             env::var("WORKER_SHUTDOWN_GRACE_SECS").ok(),
             env::var("WORKER_RETRY_BASE_SECS").ok(),
             env::var("WORKER_RETRY_MAX_SECS").ok(),
+            env::var("WEBHOOK_MASTER_KEY").ok(),
+            env::var("ALLOW_PRIVATE_WEBHOOKS").ok(),
+            env::var("WEBHOOK_TIMEOUT_SECS").ok(),
         ];
         Self::from_values(WorkerConfigInput {
             app_env: values[0].as_deref(),
@@ -80,6 +90,9 @@ impl WorkerConfig {
             shutdown_grace_secs: values[10].as_deref(),
             retry_base_secs: values[11].as_deref(),
             retry_max_secs: values[12].as_deref(),
+            webhook_master_key: values[13].as_deref(),
+            allow_private_webhooks: values[14].as_deref(),
+            webhook_timeout_secs: values[15].as_deref(),
         })
     }
 
@@ -116,7 +129,7 @@ impl WorkerConfig {
         );
         let queues = input
             .queues
-            .unwrap_or("default,reports,data")
+            .unwrap_or("default,reports,data,webhooks")
             .split(',')
             .map(str::trim)
             .filter(|queue| !queue.is_empty())
@@ -173,6 +186,31 @@ impl WorkerConfig {
             retry_base_secs <= retry_max_secs,
             "WORKER_RETRY_BASE_SECS must not exceed WORKER_RETRY_MAX_SECS"
         );
+        let webhook_master_key = input
+            .webhook_master_key
+            .context("WEBHOOK_MASTER_KEY is required")?
+            .trim();
+        ensure!(
+            webhook_master_key.len() == 64
+                && webhook_master_key
+                    .chars()
+                    .all(|character| character.is_ascii_hexdigit()),
+            "WEBHOOK_MASTER_KEY must be exactly 64 hexadecimal characters"
+        );
+        let allow_private_webhooks = parse_bool(
+            "ALLOW_PRIVATE_WEBHOOKS",
+            input.allow_private_webhooks,
+            false,
+        )?;
+        ensure!(
+            app_env != "production" || !allow_private_webhooks,
+            "ALLOW_PRIVATE_WEBHOOKS must be false in production"
+        );
+        let webhook_timeout_secs = parse_positive(
+            "WEBHOOK_TIMEOUT_SECS",
+            input.webhook_timeout_secs,
+            DEFAULT_WEBHOOK_TIMEOUT_SECS,
+        )?;
 
         Ok(Self {
             app_env: app_env.to_owned(),
@@ -188,7 +226,19 @@ impl WorkerConfig {
             shutdown_grace: Duration::from_secs(shutdown_grace_secs),
             retry_base: Duration::from_secs(retry_base_secs),
             retry_max: Duration::from_secs(retry_max_secs),
+            webhook_master_key: webhook_master_key.to_owned(),
+            allow_private_webhooks,
+            webhook_timeout: Duration::from_secs(webhook_timeout_secs),
         })
+    }
+}
+
+fn parse_bool(name: &str, value: Option<&str>, default: bool) -> Result<bool> {
+    match value.map(str::trim) {
+        None => Ok(default),
+        Some("true" | "1") => Ok(true),
+        Some("false" | "0") => Ok(false),
+        Some(value) => anyhow::bail!("{name} must be true or false; got `{value}`"),
     }
 }
 
@@ -216,6 +266,9 @@ mod tests {
     fn database_input() -> WorkerConfigInput<'static> {
         WorkerConfigInput {
             database_url: Some("postgres://localhost/relayforge_test"),
+            webhook_master_key: Some(
+                "1111111111111111111111111111111111111111111111111111111111111111",
+            ),
             ..Default::default()
         }
     }
@@ -226,7 +279,20 @@ mod tests {
         assert_eq!(config.app_env, "development");
         assert_eq!(config.heartbeat_interval, Duration::from_secs(5));
         assert_eq!(config.concurrency, 4);
-        assert_eq!(config.queues, ["default", "reports", "data"]);
+        assert_eq!(config.queues, ["default", "reports", "data", "webhooks"]);
+        assert_eq!(config.webhook_timeout, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn rejects_private_webhook_destinations_in_production() {
+        let error = WorkerConfig::from_values(WorkerConfigInput {
+            app_env: Some("production"),
+            allow_private_webhooks: Some("true"),
+            ..database_input()
+        })
+        .err()
+        .expect("unsafe production setting should fail");
+        assert!(error.to_string().contains("must be false in production"));
     }
 
     #[test]

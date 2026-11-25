@@ -1,5 +1,6 @@
 mod health;
 mod jobs;
+mod webhooks;
 
 use axum::{
     Router,
@@ -22,6 +23,34 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/jobs/{id}/attempts", get(jobs::attempts))
         .route("/api/v1/jobs/{id}/cancel", post(jobs::cancel))
         .route("/api/v1/jobs/{id}/retry", post(jobs::retry))
+        .route(
+            "/api/v1/webhook-endpoints",
+            post(webhooks::create_endpoint).get(webhooks::list_endpoints),
+        )
+        .route(
+            "/api/v1/webhook-endpoints/{id}",
+            get(webhooks::get_endpoint)
+                .put(webhooks::update_endpoint)
+                .delete(webhooks::delete_endpoint),
+        )
+        .route(
+            "/api/v1/webhook-endpoints/{id}/rotate-secret",
+            post(webhooks::rotate_secret),
+        )
+        .route("/api/v1/events", post(webhooks::publish_event))
+        .route("/api/v1/webhook-deliveries", get(webhooks::list_deliveries))
+        .route(
+            "/api/v1/webhook-deliveries/{id}",
+            get(webhooks::get_delivery),
+        )
+        .route(
+            "/api/v1/webhook-deliveries/{id}/attempts",
+            get(webhooks::delivery_attempts),
+        )
+        .route(
+            "/api/v1/webhook-deliveries/{id}/replay",
+            post(webhooks::replay_delivery),
+        )
         .with_state(state)
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(TraceLayer::new_for_http())
@@ -47,7 +76,11 @@ mod tests {
         let pool = connect_lazy("postgres://localhost/relayforge_test", 1)
             .expect("test database URL should parse");
         router(AppState {
-            jobs: JobRepository::new(pool),
+            jobs: JobRepository::new(pool.clone()),
+            webhooks: relayforge_storage::WebhookRepository::new(pool),
+            webhook_cipher: relayforge_webhook::SecretCipher::from_hex(&"11".repeat(32))
+                .expect("test key"),
+            allow_private_webhooks: false,
         })
     }
 

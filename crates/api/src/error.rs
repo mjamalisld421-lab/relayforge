@@ -26,6 +26,9 @@ impl From<StorageError> for ApiError {
     fn from(error: StorageError) -> Self {
         match error {
             StorageError::IdempotencyConflict => Self::IdempotencyConflict,
+            StorageError::EventConflict => {
+                Self::Conflict("event_id was already used for a different event".to_owned())
+            }
             other => Self::Storage(other),
         }
     }

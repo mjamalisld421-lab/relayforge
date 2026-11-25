@@ -43,3 +43,18 @@ Results are ordered by `created_at DESC, id DESC`. Limit ranges from 1 to 100.
 The attempts endpoint returns an empty array for a known job with no executions and 404 for an unknown job.
 Cancellation immediately transitions queued jobs and is cooperative for running handlers; it cannot reverse external side effects. Retry adds one attempt of capacity to a dead-letter job while retaining its existing attempt history.
 
+## Webhooks
+
+- `POST/GET /api/v1/webhook-endpoints`
+- `GET/PUT/DELETE /api/v1/webhook-endpoints/{id}`
+- `POST /api/v1/webhook-endpoints/{id}/rotate-secret`
+- `POST /api/v1/events`
+- `GET /api/v1/webhook-deliveries?limit=25`
+- `GET /api/v1/webhook-deliveries/{id}`
+- `GET /api/v1/webhook-deliveries/{id}/attempts`
+- `POST /api/v1/webhook-deliveries/{id}/replay`
+
+Endpoint creation and rotation return the new signing secret exactly once. Ordinary reads never return encrypted material or plaintext secrets. Publishing an event atomically stores the event, matching delivery records, and durable worker jobs. Reusing an `event_id` with the exact payload returns the original publication; different bytes return 409.
+
+Production endpoint URLs must use HTTPS on port 443 and resolve exclusively to public addresses. `ALLOW_PRIVATE_WEBHOOKS=true` exists only for controlled development receivers and is rejected when `APP_ENV=production`.
+

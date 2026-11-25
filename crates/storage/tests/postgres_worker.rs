@@ -38,7 +38,7 @@ async fn worker_claiming_fencing_recovery_retry_and_dead_letter_are_durable() {
         .execute(&mut *advisory_lock)
         .await
         .expect("test suite advisory lock");
-    sqlx::query("TRUNCATE TABLE worker_instances, job_attempts, jobs")
+    sqlx::query("TRUNCATE TABLE worker_instances, job_attempts, jobs CASCADE")
         .execute(&pool)
         .await
         .expect("test tables should reset");

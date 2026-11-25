@@ -6,7 +6,11 @@ use anyhow::{Context, Result};
 use tokio::signal;
 use tracing_subscriber::EnvFilter;
 
-use crate::{config::WorkerConfig, engine::WorkerEngine, handlers::HandlerRegistry};
+use crate::{
+    config::WorkerConfig,
+    engine::WorkerEngine,
+    handlers::{HandlerRegistry, WebhookServices},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -28,7 +32,17 @@ async fn main() -> Result<()> {
         "worker started"
     );
 
-    let handlers = HandlerRegistry::new(&config.app_env);
+    let webhook_cipher = relayforge_webhook::SecretCipher::from_hex(&config.webhook_master_key)
+        .context("failed to initialize webhook secret encryption")?;
+    let handlers = HandlerRegistry::new(
+        &config.app_env,
+        Some(WebhookServices {
+            repository: relayforge_storage::WebhookRepository::new(pool.clone()),
+            cipher: webhook_cipher,
+            allow_private_destinations: config.allow_private_webhooks,
+            timeout: config.webhook_timeout,
+        }),
+    );
     let engine = WorkerEngine::new(
         config,
         relayforge_storage::WorkerRepository::new(pool),

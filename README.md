@@ -2,7 +2,7 @@
 
 RelayForge is a production-oriented background job processing and webhook delivery platform written in Rust. It is designed to grow into durable, observable infrastructure for submitting asynchronous work, executing it independently, retrying failures, and delivering webhooks safely.
 
-RelayForge now includes a durable PostgreSQL-backed API and distributed worker engine with database-enforced idempotency, atomic job claiming, leases, fencing, retries, crash recovery, and dead-letter handling.
+RelayForge now includes a durable PostgreSQL-backed API, distributed worker engine, and reliable signed-webhook subsystem with database-enforced idempotency, atomic job claiming, leases, fencing, retries, crash recovery, and dead-letter handling.
 
 ## Why RelayForge?
 
@@ -10,11 +10,13 @@ Applications often need work to continue outside an HTTP request: email delivery
 
 ## Architecture
 
-The Cargo workspace contains three focused crates:
+The Cargo workspace contains five focused crates:
 
 - `relayforge-api`: Axum HTTP entry point and routing.
-- `relayforge-worker`: independent Tokio process; Phase 1 emits a configurable heartbeat.
+- `relayforge-worker`: independent Tokio process for bounded durable execution.
 - `relayforge-shared`: types genuinely shared across processes.
+- `relayforge-storage`: SQLx repositories and versioned PostgreSQL migrations.
+- `relayforge-webhook`: encryption, HMAC signing, SSRF validation, and HTTP delivery.
 
 PostgreSQL 17 is the source of truth for durable jobs. Redis remains optional for future ephemeral optimization and is not required by the application. See [docs/architecture.md](docs/architecture.md) and [docs/database.md](docs/database.md).
 
@@ -95,7 +97,7 @@ Response:
 }
 ```
 
-This is process liveness only. `GET /health/ready` separately verifies PostgreSQL connectivity; neither endpoint claims distributed execution is enabled yet.
+This is process liveness only. `GET /health/ready` separately verifies PostgreSQL connectivity.
 
 Create a durable job:
 
@@ -154,7 +156,7 @@ cargo build --workspace
 | `DATABASE_MAX_CONNECTIONS` | `10` | Maximum API PostgreSQL pool size |
 | `REDIS_URL` | `redis://127.0.0.1:6379` | Optional future optimization; not required |
 | `WORKER_HEARTBEAT_SECS` | `5` | Positive integer heartbeat interval in seconds |
-| `WORKER_QUEUES` | `default,reports,data` | Comma-separated queues this worker may claim |
+| `WORKER_QUEUES` | `default,reports,data,webhooks` | Comma-separated queues this worker may claim |
 | `WORKER_CONCURRENCY` | `4` | Maximum active handler tasks |
 | `WORKER_POLL_INTERVAL_MS` | `500` | Durable claim polling interval |
 | `WORKER_LEASE_SECS` | `30` | Renewable ownership lease duration |
@@ -162,10 +164,13 @@ cargo build --workspace
 | `WORKER_SHUTDOWN_GRACE_SECS` | `30` | Grace period for active tasks during shutdown |
 | `WORKER_RETRY_BASE_SECS` | `2` | Exponential retry base delay |
 | `WORKER_RETRY_MAX_SECS` | `300` | Maximum retry delay including jitter |
+| `WEBHOOK_MASTER_KEY` | 64 hex characters | AES-256-GCM key for recoverable signing-secret encryption; generate per environment |
+| `ALLOW_PRIVATE_WEBHOOKS` | `false` | Development-only loopback/private receiver escape hatch; rejected in production |
+| `WEBHOOK_TIMEOUT_SECS` | `10` | Total outbound delivery timeout |
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 3)
+## Current capabilities (Phase 4)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
@@ -181,12 +186,17 @@ Secrets and connection strings are never logged by the application.
 - Durable retry schedules, dead-letter transitions, and manual replay
 - Crash recovery, stale-completion rejection, cooperative cancellation, and attempt history
 - Allowlisted aggregate-report and JSON-transform handlers
+- Webhook endpoint lifecycle, subscriptions, encrypted secrets, and one-time secret disclosure
+- Atomic event, delivery, and durable job publication with event-id conflict protection
+- Exact-byte HMAC-SHA256 delivery signatures, stable identifiers, and idempotency headers
+- SSRF controls with production HTTPS/443 enforcement, IP filtering, DNS pinning, no redirects, and bounded I/O
+- Retry-aware delivery history, dead-letter state, and manual replay
 - Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 
 ## Planned capabilities
 
-Reliable webhook delivery, authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
+Authentication, multi-tenancy, metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

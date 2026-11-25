@@ -20,7 +20,11 @@ async fn main() -> Result<()> {
         .await
         .context("failed to run database migrations")?;
     let state = AppState {
-        jobs: relayforge_storage::JobRepository::new(pool),
+        jobs: relayforge_storage::JobRepository::new(pool.clone()),
+        webhooks: relayforge_storage::WebhookRepository::new(pool),
+        webhook_cipher: relayforge_webhook::SecretCipher::from_hex(&config.webhook_master_key)
+            .context("failed to configure webhook secret encryption")?,
+        allow_private_webhooks: config.allow_private_webhooks,
     };
 
     let listener = TcpListener::bind(config.api_addr)

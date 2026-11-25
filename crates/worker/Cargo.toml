@@ -12,6 +12,7 @@ dotenvy.workspace = true
 rand.workspace = true
 relayforge-shared = { path = "../shared" }
 relayforge-storage = { path = "../storage" }
+relayforge-webhook = { path = "../webhook" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

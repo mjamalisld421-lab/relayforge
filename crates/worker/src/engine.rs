@@ -136,6 +136,7 @@ async fn execute_claimed(
                 code: "UNKNOWN_JOB_TYPE",
                 message: format!("no handler is registered for `{}`", claimed.job.job_type),
                 retryable: false,
+                retry_after: None,
             },
             AttemptFailureStatus::Failed,
         )
@@ -146,6 +147,7 @@ async fn execute_claimed(
     let execution = handler.execute(
         HandlerContext {
             attempt_number: claimed.job.attempt_count,
+            max_attempts: claimed.job.max_attempts,
         },
         claimed.job.payload.clone(),
     );
@@ -177,6 +179,7 @@ async fn execute_claimed(
                     code: "EXECUTION_TIMEOUT",
                     message: format!("job exceeded the {} second execution timeout", config.execution_timeout.as_secs()),
                     retryable: true,
+                    retry_after: None,
                 }, AttemptFailureStatus::TimedOut).await?;
                 return Ok(());
             }
@@ -206,11 +209,15 @@ async fn persist_failure(
     error: HandlerError,
     attempt_status: AttemptFailureStatus,
 ) -> Result<()> {
-    let retry_delay = retry_delay(
+    let calculated_retry_delay = retry_delay(
         claimed.job.attempt_count,
         config.retry_base,
         config.retry_max,
     );
+    let retry_delay = error
+        .retry_after
+        .map(|requested| requested.min(config.retry_max).max(calculated_retry_delay))
+        .unwrap_or(calculated_retry_delay);
     let retry_delay_seconds = duration_seconds_i32(retry_delay, "retry delay")?;
     match repository
         .fail(
@@ -297,6 +304,9 @@ mod tests {
             poll_interval_ms: Some("10000"),
             heartbeat_secs: Some("5"),
             lease_secs: Some("30"),
+            webhook_master_key: Some(
+                "1111111111111111111111111111111111111111111111111111111111111111",
+            ),
             ..Default::default()
         })
         .expect("test worker config");
@@ -309,7 +319,7 @@ mod tests {
         let engine = WorkerEngine::new(
             config,
             relayforge_storage::WorkerRepository::new(pool),
-            HandlerRegistry::new("test"),
+            HandlerRegistry::new("test", None),
         );
 
         tokio::time::timeout(Duration::from_secs(2), engine.run(async { Ok(()) }))

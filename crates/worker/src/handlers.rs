@@ -1,5 +1,7 @@
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use relayforge_storage::{RecordDeliveryAttempt, WebhookRepository};
+use relayforge_webhook::{DeliveryRequest, EncryptedSecret, SecretCipher};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -8,6 +10,7 @@ pub type HandlerFuture = Pin<Box<dyn Future<Output = Result<Value, HandlerError>
 #[derive(Debug, Clone, Copy)]
 pub struct HandlerContext {
     pub attempt_number: i32,
+    pub max_attempts: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +18,7 @@ pub struct HandlerError {
     pub code: &'static str,
     pub message: String,
     pub retryable: bool,
+    pub retry_after: Option<Duration>,
 }
 
 impl HandlerError {
@@ -23,6 +27,7 @@ impl HandlerError {
             code: "INVALID_PAYLOAD",
             message: message.into(),
             retryable: false,
+            retry_after: None,
         }
     }
 }
@@ -38,10 +43,13 @@ pub struct HandlerRegistry {
 
 impl HandlerRegistry {
     #[must_use]
-    pub fn new(app_env: &str) -> Self {
+    pub fn new(app_env: &str, webhook: Option<WebhookServices>) -> Self {
         let mut handlers: HashMap<&'static str, Arc<dyn JobHandler>> = HashMap::new();
         handlers.insert("report.generate", Arc::new(ReportGenerate));
         handlers.insert("data.transform", Arc::new(DataTransform));
+        if let Some(webhook) = webhook {
+            handlers.insert("webhook.deliver", Arc::new(WebhookDeliver(webhook)));
+        }
         if app_env != "production" {
             handlers.insert("test.fail_once", Arc::new(FailOnce));
             handlers.insert("test.sleep", Arc::new(Sleep));
@@ -54,6 +62,115 @@ impl HandlerRegistry {
     #[must_use]
     pub fn get(&self, job_type: &str) -> Option<Arc<dyn JobHandler>> {
         self.handlers.get(job_type).cloned()
+    }
+}
+
+#[derive(Clone)]
+pub struct WebhookServices {
+    pub repository: WebhookRepository,
+    pub cipher: SecretCipher,
+    pub allow_private_destinations: bool,
+    pub timeout: Duration,
+}
+
+struct WebhookDeliver(WebhookServices);
+
+#[derive(Deserialize)]
+struct WebhookPayload {
+    delivery_id: uuid::Uuid,
+}
+
+impl JobHandler for WebhookDeliver {
+    fn execute(&self, context: HandlerContext, payload: Value) -> HandlerFuture {
+        let services = self.0.clone();
+        Box::pin(async move {
+            let payload: WebhookPayload = serde_json::from_value(payload).map_err(|error| {
+                HandlerError::invalid(format!("invalid webhook payload: {error}"))
+            })?;
+            let delivery = services
+                .repository
+                .delivery_context(payload.delivery_id)
+                .await
+                .map_err(|error| HandlerError {
+                    code: "WEBHOOK_STORAGE_ERROR",
+                    message: error.to_string(),
+                    retryable: true,
+                    retry_after: None,
+                })?
+                .ok_or_else(|| HandlerError {
+                    code: "WEBHOOK_DELIVERY_NOT_FOUND",
+                    message: "webhook delivery no longer exists or its endpoint is archived"
+                        .to_owned(),
+                    retryable: false,
+                    retry_after: None,
+                })?;
+            let secret = services
+                .cipher
+                .decrypt(&EncryptedSecret {
+                    ciphertext: delivery.encrypted_secret.clone(),
+                    nonce: delivery.secret_nonce.clone(),
+                })
+                .map_err(|error| HandlerError {
+                    code: "WEBHOOK_SECRET_ERROR",
+                    message: error.to_string(),
+                    retryable: false,
+                    retry_after: None,
+                })?;
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| HandlerError::invalid("system clock is before the Unix epoch"))?
+                .as_secs() as i64;
+            let outcome = relayforge_webhook::deliver(DeliveryRequest {
+                url: &delivery.endpoint_url,
+                body: &delivery.payload_bytes,
+                secret: &secret,
+                timestamp,
+                event_id: &delivery.external_event_id,
+                delivery_id: delivery.delivery.id,
+                allow_private_destinations: services.allow_private_destinations,
+                timeout: services.timeout,
+            })
+            .await
+            .map_err(|error| HandlerError {
+                code: "WEBHOOK_DESTINATION_ERROR",
+                message: error.to_string(),
+                retryable: false,
+                retry_after: None,
+            })?;
+            services
+                .repository
+                .record_attempt(RecordDeliveryAttempt {
+                    delivery_id: delivery.delivery.id,
+                    attempt_number: context.attempt_number,
+                    max_attempts: context.max_attempts,
+                    status_code: outcome.status_code,
+                    succeeded: outcome.success,
+                    retryable: outcome.retryable,
+                    response_body: outcome.response_body.as_deref(),
+                    error_message: outcome.error_message.as_deref(),
+                })
+                .await
+                .map_err(|error| HandlerError {
+                    code: "WEBHOOK_STORAGE_ERROR",
+                    message: error.to_string(),
+                    retryable: true,
+                    retry_after: None,
+                })?;
+            if outcome.success {
+                return Ok(json!({
+                    "delivery_id": delivery.delivery.id,
+                    "status_code": outcome.status_code
+                }));
+            }
+            Err(HandlerError {
+                code: "WEBHOOK_DELIVERY_FAILED",
+                message: outcome
+                    .error_message
+                    .unwrap_or_else(|| "webhook delivery failed".to_owned()),
+                retryable: outcome.retryable,
+                retry_after: outcome.retry_after_seconds.map(Duration::from_secs),
+            })
+        })
     }
 }
 
@@ -187,6 +304,7 @@ impl JobHandler for FailOnce {
                     code: "DEVELOPMENT_FAILURE",
                     message: "intentional first-attempt failure".to_owned(),
                     retryable: true,
+                    retry_after: None,
                 })
             } else {
                 Ok(json!({ "recovered": true, "input": payload }))
@@ -226,12 +344,15 @@ mod tests {
 
     #[tokio::test]
     async fn report_handler_generates_aggregates() {
-        let handler = HandlerRegistry::new("test")
+        let handler = HandlerRegistry::new("test", None)
             .get("report.generate")
             .expect("handler exists");
         let result = handler
             .execute(
-                HandlerContext { attempt_number: 1 },
+                HandlerContext {
+                    attempt_number: 1,
+                    max_attempts: 3,
+                },
                 json!({"values": [1, 2, 3]}),
             )
             .await
@@ -242,15 +363,27 @@ mod tests {
 
     #[tokio::test]
     async fn fail_once_is_retryable_then_succeeds() {
-        let handler = HandlerRegistry::new("test")
+        let handler = HandlerRegistry::new("test", None)
             .get("test.fail_once")
             .expect("handler exists");
         let first = handler
-            .execute(HandlerContext { attempt_number: 1 }, json!({}))
+            .execute(
+                HandlerContext {
+                    attempt_number: 1,
+                    max_attempts: 3,
+                },
+                json!({}),
+            )
             .await;
         assert!(first.expect_err("first attempt fails").retryable);
         let second = handler
-            .execute(HandlerContext { attempt_number: 2 }, json!({}))
+            .execute(
+                HandlerContext {
+                    attempt_number: 2,
+                    max_attempts: 3,
+                },
+                json!({}),
+            )
             .await;
         assert!(second.is_ok());
     }
@@ -258,12 +391,12 @@ mod tests {
     #[test]
     fn development_handler_is_not_registered_in_production() {
         assert!(
-            HandlerRegistry::new("production")
+            HandlerRegistry::new("production", None)
                 .get("test.fail_once")
                 .is_none()
         );
         assert!(
-            HandlerRegistry::new("production")
+            HandlerRegistry::new("production", None)
                 .get("test.sleep")
                 .is_none()
         );

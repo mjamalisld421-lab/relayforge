@@ -24,7 +24,7 @@ A virtual workspace gives all crates one dependency lockfile, consistent edition
 
 ## Storage responsibilities
 
-PostgreSQL will be the source of truth for job definitions, state transitions, attempts, schedules, and webhook delivery records. Transactions and row-level coordination provide the foundation for durable state changes. Phase 2 will introduce migrations and database access; Phase 1 creates no tables.
+PostgreSQL is the source of truth for job definitions, state transitions, attempts, schedules, webhook events, and delivery records. Event publication stores the event, matching deliveries, and worker jobs in one transaction, so an accepted event cannot silently lose its required work.
 
 Redis will support ephemeral coordination such as rate limiting, short-lived signals, caches, and possibly wake-up notifications. It must never be the only persistent record of a job. Losing Redis should degrade coordination, not erase durable work.
 
@@ -47,7 +47,7 @@ Redis: future ephemeral coordination shared by API/worker
 
 ## Current limitations
 
-The current system has durable jobs, a real distributed worker engine, and PostgreSQL-backed worker heartbeats. It does not yet include webhook delivery, authentication, tenant isolation, rate limiting, a metrics exporter, or the management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
+The current system has durable jobs, a real distributed worker engine, PostgreSQL-backed worker heartbeats, and signed webhook delivery. It does not yet include authentication, tenant isolation, rate limiting, a metrics exporter, or the management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
 
 ## Future job-processing design
 

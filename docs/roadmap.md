@@ -38,10 +38,12 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 4. Reliability & Webhooks
 
-- Retry policies with exponential backoff and jitter
-- Dead-letter queues and replay controls
-- Durable webhook deliveries, signing, timeout handling, and audit trail
-- Failure classification and operator recovery workflows
+**Status:** complete and verified with a controlled HTTP receiver and native PostgreSQL.
+
+- Encrypted endpoint signing secrets, subscription management, archival, and rotation
+- Atomic event publication, delivery records, and durable `webhook.deliver` jobs
+- Exact-byte HMAC signatures, timeouts, bounded responses, response classification, and `Retry-After`
+- Production SSRF controls, durable attempt history, dead-letter state, and replay controls
 
 ## 5. Security & Multi-Tenancy
 

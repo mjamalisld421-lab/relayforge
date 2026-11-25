@@ -1,10 +1,15 @@
 mod jobs;
+mod webhooks;
 mod worker;
 
 use std::time::Duration;
 
 pub use jobs::{CreateJobOutcome, JobListFilter, JobRepository, NewJob, StorageError};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+pub use webhooks::{
+    CreateEndpoint, DeliveryContext, PublishEvent, PublishEventOutcome, RecordDeliveryAttempt,
+    WebhookRepository,
+};
 pub use worker::{
     AttemptFailureStatus, ClaimedJob, FailureDisposition, JobFailure, LeaseOutcome,
     WorkerRepository,

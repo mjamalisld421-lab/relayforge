@@ -73,6 +73,10 @@ pub enum StorageError {
     InvalidStatus(String),
     #[error("idempotency key was already used for a different request")]
     IdempotencyConflict,
+    #[error("event identifier was already used for different event data")]
+    EventConflict,
+    #[error("database returned an invalid webhook delivery status: {0}")]
+    InvalidDeliveryStatus(String),
 }
 
 #[derive(Clone)]

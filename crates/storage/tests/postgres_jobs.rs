@@ -19,7 +19,7 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
         .execute(&mut *advisory_lock)
         .await
         .expect("test suite advisory lock");
-    sqlx::query("TRUNCATE TABLE job_attempts, jobs")
+    sqlx::query("TRUNCATE TABLE job_attempts, jobs CASCADE")
         .execute(&pool)
         .await
         .expect("test tables should reset");
