@@ -30,6 +30,17 @@ Redis will support ephemeral coordination such as rate limiting, short-lived sig
 
 ## Service boundaries
 
+```mermaid
+flowchart LR
+    Browser[Next.js dashboard] -->|same-origin proxy| API[Axum API]
+    Client[API client] -->|session or scoped key| API
+    API -->|transactions| PG[(PostgreSQL)]
+    Worker[Tokio workers] -->|SKIP LOCKED / leases / fencing| PG
+    Worker -->|signed HTTPS| Receiver[Webhook receivers]
+    Redis[(Redis: optional wakeups/cache)] -. no durable truth .- API
+    Redis -. optional .- Worker
+```
+
 ```text
 Browser -> Next.js dashboard -> relayforge-api -> PostgreSQL
                                            ^            ^
@@ -53,4 +64,6 @@ The current system has durable jobs, a real distributed worker engine, signed we
 ## Future job-processing design
 
 The next phases will define an explicit job state machine and migration-backed schema before adding API operations. Workers will claim work with PostgreSQL concurrency controls, record attempts transactionally, renew leases where needed, and make abandoned work reclaimable. Retry policies will use bounded backoff and deterministic state transitions. Idempotency keys will protect submission, and webhook attempts will be durable records with signing and dead-letter behavior. Redis may reduce polling latency or coordinate rate limits, but PostgreSQL remains authoritative.
+
+That design is now implemented. Future evolution focuses on wakeup optimization, row-level security as defense in depth, richer telemetry, and production hosting rather than changing the durable ownership model.
 

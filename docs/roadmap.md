@@ -76,8 +76,10 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 8. Deployment & Portfolio
 
-- Production containers and hardened runtime configuration
-- Deployment manifests, migrations, backups, and runbooks
-- Metrics, traces, alerts, SLOs, and incident examples
-- Architecture diagrams, demo environment, and portfolio case study
+**Status:** local release engineering and portfolio package complete; external publication and hosting are blocked by missing authenticated account connections and the absence of a verified durable always-on free backend tier.
+
+- Native release build, hardened environment template, migration/backup/rollback runbook
+- Verified free-tier assessment with honest sleeping-worker limitations
+- Architecture diagrams, genuine screenshot workflow, case study, resume/LinkedIn copy, and demo script
+- GitHub/Vercel publication prepared but never falsely claimed
 

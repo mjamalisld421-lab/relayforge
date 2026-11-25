@@ -4,11 +4,24 @@ RelayForge is a production-oriented background job processing and webhook delive
 
 RelayForge now includes a secure multi-tenant PostgreSQL API, distributed worker engine, reliable signed-webhook subsystem, and responsive Next.js operations console with live tenant-scoped data.
 
+![RelayForge dashboard overview](docs/assets/screenshots/dashboard-overview.png)
+
 ## Why RelayForge?
 
 Applications often need work to continue outside an HTTP request: email delivery, report generation, third-party synchronization, and webhooks. RelayForge aims to provide a clear operational model for that work while keeping durable job state in PostgreSQL and using Redis only for ephemeral coordination.
 
 ## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Next.js dashboard] --> API[Axum API]
+    API --> PG[(PostgreSQL 17)]
+    Worker1[Tokio worker A] --> PG
+    Worker2[Tokio worker B] --> PG
+    Worker1 --> Hooks[Signed webhook receivers]
+    Worker2 --> Hooks
+    Redis[(Redis optional)] -. wakeups/cache only .- API
+```
 
 The Cargo workspace contains five focused crates:
 
@@ -231,7 +244,34 @@ Secrets and connection strings are never logged by the application.
 
 ## Planned capabilities
 
-Prometheus-compatible telemetry, load/failure testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
+Higher-volume release benchmarks, richer telemetry/tracing, PostgreSQL row-level security, Redis-assisted wakeups, and durable production hosting remain future work. See [docs/roadmap.md](docs/roadmap.md).
+
+## Reliability and performance evidence
+
+- 35 Rust tests pass, including four PostgreSQL integration tests covering concurrency, fencing, tenancy, atomic publication, constraints, and rate limits.
+- Six genuine Chromium desktop/mobile scenarios pass; two device-specific cases are explicitly skipped on the non-applicable viewport.
+- A real worker process kill recovered one job with durable attempts `LEASE_EXPIRED` → `SUCCEEDED`.
+- A guarded database outage changed readiness 200 → 503 → 200 while API and worker processes survived.
+- The one-worker 100-job baseline submitted at 102.32 jobs/s and completed at 7.88 jobs/s; end-to-end P50/P95/P99 were 6.05/11.21/11.65 seconds. See [benchmarks](docs/benchmarks.md) for the two/four-worker comparison and rate-limit caveats.
+
+## Deployment status
+
+The full API/worker/PostgreSQL system is locally reproducible and release-buildable, but is **not presented as publicly deployed**. Current no-card free tiers either sleep/expire durable state or cannot sustain a polling worker within their allowance. Vercel is suitable for the dashboard and labeled safe demo only; account publication remains a separate verified step. See [deployment](docs/deployment.md) and [known limitations](docs/known-limitations.md).
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+This produces native API/worker binaries and SHA-256 hashes under ignored `outputs/release`. No Docker image or paid registry is required.
+
+## Documentation map
+
+- [Architecture](docs/architecture.md), [job state machine](docs/job-state-machine.md), and [worker engine](docs/worker-engine.md)
+- [API](docs/api.md), [database](docs/database.md), and [webhooks](docs/webhooks.md)
+- [Authentication](docs/authentication.md), [security](docs/security.md), and [security review](docs/security-review.md)
+- [Testing](docs/testing.md), [observability](docs/observability.md), and [benchmarks](docs/benchmarks.md)
+- [Deployment](docs/deployment.md), [known limitations](docs/known-limitations.md), and [final release report](docs/final-release-report.md)
+- [Portfolio package](docs/portfolio-package.md)
 
 ## License
 
