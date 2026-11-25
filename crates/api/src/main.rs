@@ -24,12 +24,13 @@ async fn main() -> Result<()> {
     bootstrap_owner(&security).await?;
     let state = AppState {
         jobs: relayforge_storage::JobRepository::new(pool.clone()),
-        webhooks: relayforge_storage::WebhookRepository::new(pool),
+        webhooks: relayforge_storage::WebhookRepository::new(pool.clone()),
         webhook_cipher: relayforge_webhook::SecretCipher::from_hex(&config.webhook_master_key)
             .context("failed to configure webhook secret encryption")?,
         allow_private_webhooks: config.allow_private_webhooks,
         security,
         secure_cookies: config.app_env == "production",
+        operations: relayforge_storage::OperationsRepository::new(pool.clone()),
     };
 
     let listener = TcpListener::bind(config.api_addr)

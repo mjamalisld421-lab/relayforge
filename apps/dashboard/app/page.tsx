@@ -1,0 +1,19 @@
+import Link from "next/link";
+import { Activity, Database, RadioTower, ShieldCheck, Webhook } from "lucide-react";
+
+const capabilities = [
+  [Database, "PostgreSQL is the truth", "Durable jobs, retries, leases, attempts, and delivery history survive process loss."],
+  [RadioTower, "Workers coordinate safely", "SKIP LOCKED claims, renewable leases, and fencing reject stale completion writes."],
+  [Webhook, "Webhooks that recover", "Exact-body HMAC signatures, durable retry schedules, replay, and production SSRF controls."],
+  [ShieldCheck, "Tenant boundaries first", "Revocable sessions, scoped API keys, RBAC, quotas, CSRF, and auditable mutations."],
+];
+
+export default function Home() {
+  return <main>
+    <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6"><Link href="/" className="flex items-center gap-3 font-bold"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#ff7a45] text-[#190b05]"><Activity size={19}/></span>RelayForge</Link><div className="flex gap-3"><Link className="button hidden sm:inline-flex" href="/demo">Explore demo</Link><Link className="button primary whitespace-nowrap" href="/login">Open console</Link></div></nav>
+    <section className="mx-auto grid min-h-[70vh] max-w-7xl items-center gap-14 px-6 py-20 lg:grid-cols-[1.1fr_.9fr]"><div><p className="eyebrow">Distributed work control plane</p><h1 className="mt-5 max-w-4xl text-5xl font-bold leading-[1.02] tracking-[-.045em] sm:text-7xl">Durable work.<br/><span className="text-[#ff8a5b]">Visible failure.</span><br/>Safe recovery.</h1><p className="mt-7 max-w-2xl text-lg leading-8 text-[#a8bbc3]">Move long-running work out of request paths without losing operational control. RelayForge coordinates independent Rust workers and reliable signed webhooks through PostgreSQL.</p><div className="mt-9 flex flex-wrap gap-3"><Link href="/login" className="button primary">Launch dashboard</Link><a href="#architecture" className="button">See the architecture</a></div></div><div className="panel overflow-hidden p-3"><div className="rounded-xl border border-[#24353e] bg-[#081217] p-5 font-mono text-sm"><div className="mb-6 flex items-center justify-between text-[#8fa4ad]"><span>live execution</span><span className="status RUNNING">worker-b · RUNNING</span></div><pre className="overflow-auto leading-7 text-[#bcd0d7]">{`POST /api/v1/jobs\n  ↓ durable transaction\nPostgreSQL 17\n  ↓ SKIP LOCKED + lease\nrelayforge-worker\n  ↓ fenced completion\nSUCCEEDED · attempt 2`}</pre></div></div></section>
+    <section id="architecture" className="mx-auto max-w-7xl px-6 py-24"><p className="eyebrow">What it solves</p><h2 className="mt-4 max-w-3xl text-4xl font-bold tracking-tight">Failure is part of the design, not an edge case.</h2><div className="mt-10 grid gap-4 md:grid-cols-2">{capabilities.map(([Icon,title,copy])=><article className="panel p-6" key={String(title)}><Icon className="text-[#5ee5be]"/><h3 className="mt-5 text-xl font-semibold">{title as string}</h3><p className="mt-2 leading-7 text-[#98adb5]">{copy as string}</p></article>)}</div></section>
+    <section className="mx-auto max-w-7xl px-6 pb-24"><div className="panel grid gap-7 p-8 md:grid-cols-[1fr_auto] md:items-center"><div><p className="eyebrow">Quick start</p><h2 className="mt-3 text-3xl font-bold">Rust API and worker. No mandatory Docker.</h2><p className="mt-3 text-[#98adb5]">Start native PostgreSQL, then run the API and worker as independent processes.</p></div><div className="rounded-xl bg-[#071015] p-4 font-mono text-sm text-[#bcd0d7]">cargo run -p relayforge-api<br/>cargo run -p relayforge-worker</div></div></section>
+    <footer className="border-t border-[#1d2b32] px-6 py-8 text-center text-sm text-[#78909a]">RelayForge · Rust 2024 · Axum · Tokio · SQLx · PostgreSQL</footer>
+  </main>;
+}

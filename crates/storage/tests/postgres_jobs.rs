@@ -1,6 +1,8 @@
 use std::env;
 
-use relayforge_storage::{CreateJobOutcome, JobRepository, NewJob, StorageError, connect, migrate};
+use relayforge_storage::{
+    CreateJobOutcome, JobRepository, NewJob, OperationsRepository, StorageError, connect, migrate,
+};
 use serde_json::json;
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -120,4 +122,29 @@ async fn postgres_migrations_persistence_constraints_and_idempotency_race() {
         invalid.is_err(),
         "database constraints must reject zero max_attempts"
     );
+
+    let operations = OperationsRepository::new(pool.clone());
+    let metrics = operations
+        .overview(WORKSPACE_ID)
+        .await
+        .expect("overview metrics should query real tenant data");
+    assert_eq!(metrics.total_jobs, 1);
+    assert_eq!(metrics.queued_jobs, 1);
+    assert_eq!(metrics.running_jobs, 0);
+
+    let worker_id = format!("operations-test-{}", Uuid::new_v4());
+    sqlx::query("INSERT INTO worker_instances(worker_id, queues, concurrency) VALUES ($1, $2, 2)")
+        .bind(&worker_id)
+        .bind(vec!["integration"])
+        .execute(&pool)
+        .await
+        .expect("worker fixture should insert");
+    let workers = operations.workers().await.expect("workers should list");
+    let worker = workers
+        .iter()
+        .find(|worker| worker.worker_id == worker_id)
+        .expect("inserted worker should be returned");
+    assert_eq!(worker.concurrency, 2);
+    assert_eq!(worker.active_jobs, 0);
+    assert!(worker.active);
 }

@@ -23,6 +23,13 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/dashboard/package-lock.json
+
       - name: Start native PostgreSQL
         shell: bash
         run: |
@@ -45,4 +52,20 @@ jobs:
 
       - name: Build workspace
         run: cargo build --workspace --locked
+
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: apps/dashboard
+
+      - name: Type-check dashboard
+        run: npm run typecheck
+        working-directory: apps/dashboard
+
+      - name: Lint dashboard
+        run: npm run lint
+        working-directory: apps/dashboard
+
+      - name: Build dashboard
+        run: npm run build
+        working-directory: apps/dashboard
 

@@ -1,5 +1,6 @@
 mod health;
 mod jobs;
+mod operations;
 mod webhooks;
 
 use axum::{
@@ -17,6 +18,8 @@ use crate::{auth, state::AppState};
 
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
+        .route("/api/v1/overview", get(operations::overview))
+        .route("/api/v1/workers", get(operations::workers))
         .route("/api/v1/jobs", post(jobs::create).get(jobs::list))
         .route("/api/v1/jobs/{id}", get(jobs::get))
         .route("/api/v1/jobs/{id}/attempts", get(jobs::attempts))
@@ -109,8 +112,9 @@ mod tests {
             webhook_cipher: relayforge_webhook::SecretCipher::from_hex(&"11".repeat(32))
                 .expect("test key"),
             allow_private_webhooks: false,
-            security: relayforge_storage::SecurityRepository::new(pool),
+            security: relayforge_storage::SecurityRepository::new(pool.clone()),
             secure_cookies: false,
+            operations: relayforge_storage::OperationsRepository::new(pool),
         })
     }
 

@@ -56,10 +56,13 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 6. Monitoring Dashboard
 
-- Next.js operator dashboard
-- Job, attempt, queue, and webhook views
-- Filtering, pagination, retry/cancel actions, and tenant context
-- Accessible loading, error, and empty states
+**Status:** complete and verified with production builds plus responsive browser checks.
+
+- Next.js operator dashboard backed by authenticated, tenant-scoped APIs
+- Live overview metrics, job/attempt, worker, webhook, API-key, and member views
+- Search, status filtering, retry/cancel, job/event/endpoint creation, secret rotation, and tenant context
+- Responsive landing, login, safe labeled demo, loading, error, empty, and mobile navigation states
+- TypeScript, ESLint, and production-build checks in CI
 
 ## 7. Testing & Performance
 

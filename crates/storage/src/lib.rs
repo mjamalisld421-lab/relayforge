@@ -1,4 +1,5 @@
 mod jobs;
+mod operations;
 mod security;
 mod webhooks;
 mod worker;
@@ -6,6 +7,7 @@ mod worker;
 use std::time::Duration;
 
 pub use jobs::{CreateJobOutcome, JobListFilter, JobRepository, NewJob, StorageError};
+pub use operations::{OperationsRepository, OverviewMetrics, WorkerView};
 pub use security::{
     ApiKeySummary, NewApiKey, SecurityIdentity, SecurityRepository, UserCredential, Workspace,
     WorkspaceMember, WorkspaceRole,

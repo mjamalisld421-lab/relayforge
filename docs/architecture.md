@@ -31,10 +31,10 @@ Redis will support ephemeral coordination such as rate limiting, short-lived sig
 ## Service boundaries
 
 ```text
-Client -> relayforge-api -> (future) PostgreSQL
-                              ^
-                              |
-                    relayforge-worker
+Browser -> Next.js dashboard -> relayforge-api -> PostgreSQL
+                                           ^            ^
+                                           |            |
+                                      API clients   relayforge-worker
 
 Redis: future ephemeral coordination shared by API/worker
 ```
@@ -42,12 +42,13 @@ Redis: future ephemeral coordination shared by API/worker
 - API owns HTTP transport, request validation, and future enqueue/query operations.
 - Worker owns polling/claiming, execution orchestration, and future retry scheduling.
 - Shared owns stable cross-process data contracts, not runtime wiring.
+- Dashboard owns operator presentation and proxies same-origin requests; authorization remains in the API.
 - PostgreSQL owns durable truth.
 - Redis accelerates coordination but does not define durable truth.
 
 ## Current limitations
 
-The current system has durable jobs, a real distributed worker engine, signed webhook delivery, tenant isolation, authentication, RBAC, rate limits, quotas, and audit logs. It does not yet include a metrics exporter or management dashboard. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
+The current system has durable jobs, a real distributed worker engine, signed webhook delivery, tenant isolation, authentication, RBAC, rate limits, quotas, audit logs, operational summary queries, and a management dashboard. The dashboard polls at a modest interval and is intentionally not a real-time event stream. Prometheus export, distributed tracing, historical analytics aggregation, and production deployment remain Phase 7–8 work. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
 
 ## Future job-processing design
 

@@ -2,7 +2,7 @@
 
 RelayForge is a production-oriented background job processing and webhook delivery platform written in Rust. It is designed to grow into durable, observable infrastructure for submitting asynchronous work, executing it independently, retrying failures, and delivering webhooks safely.
 
-RelayForge now includes a secure multi-tenant PostgreSQL API, distributed worker engine, and reliable signed-webhook subsystem with session and API-key authentication, RBAC, audit trails, database-enforced idempotency, leases, fencing, retries, and crash recovery.
+RelayForge now includes a secure multi-tenant PostgreSQL API, distributed worker engine, reliable signed-webhook subsystem, and responsive Next.js operations console with live tenant-scoped data.
 
 ## Why RelayForge?
 
@@ -29,6 +29,7 @@ PostgreSQL 17 is the source of truth for durable jobs. Redis remains optional fo
 - `tracing` structured application logs
 - Native PostgreSQL 17; Docker Compose is an optional legacy alternative
 - GitHub Actions CI
+- Next.js 16, React, TypeScript, Tailwind CSS, and Recharts
 
 ## Requirements
 
@@ -79,6 +80,16 @@ Worker (run multiple independent instances in separate terminals as needed):
 ```powershell
 cargo run -p relayforge-worker
 ```
+
+Dashboard (third terminal):
+
+```powershell
+Set-Location .\apps\dashboard
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:3001`. `RELAYFORGE_API_URL` may override the dashboard proxy target; it defaults to `http://127.0.0.1:3000`. The `/demo` route is explicitly labeled and browser-only: it never submits work or displays fabricated production telemetry.
 
 Stop either process with Ctrl+C. The API defaults to `127.0.0.1:3000`; each worker has a unique identity, bounded concurrency, renewable leases, and a durable heartbeat record.
 
@@ -131,6 +142,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo check --workspace
 cargo test --workspace
 cargo build --workspace
+Set-Location .\apps\dashboard
+npm run typecheck
+npm run lint
+npm run build
 ```
 
 ## PostgreSQL check
@@ -169,10 +184,11 @@ cargo build --workspace
 | `WEBHOOK_TIMEOUT_SECS` | `10` | Total outbound delivery timeout |
 | `BOOTSTRAP_ADMIN_EMAIL` | unset | One-time first-owner email; must be paired with a password and removed after bootstrap |
 | `BOOTSTRAP_ADMIN_PASSWORD` | unset | One-time Argon2id bootstrap password; minimum 12 characters and never committed |
+| `RELAYFORGE_API_URL` | `http://127.0.0.1:3000` | Server-side dashboard proxy target; never exposed as a browser credential |
 
 Secrets and connection strings are never logged by the application.
 
-## Current capabilities (Phase 5)
+## Current capabilities (Phase 6)
 
 - Modular Cargo workspace and locked dependency graph
 - Axum liveness route with correct JSON and standard 404 behavior
@@ -198,12 +214,17 @@ Secrets and connection strings are never logged by the application.
 - Owner/admin/developer/viewer RBAC with guarded role changes and last-owner protection
 - Hashed scoped API keys with prefixes, expiration, last-used tracking, one-time display, and revocation
 - Database-authoritative concurrent rate limits, workspace quotas, and security audit logs
+- Live tenant-scoped overview metrics and worker-capacity API
+- Responsive authenticated dashboard for jobs, attempts, workers, webhooks, credentials, and members
+- Job create/search/filter/detail/cancel/retry workflows plus endpoint, event, and signing-secret operations
+- Same-origin dashboard API proxy, accessible loading/error/empty states, and clearly isolated safe demo
+- Dashboard type-check, lint, and production-build gates in CI
 - Unit, route, and real PostgreSQL integration tests
 - Formatting, linting, test, build, smoke-test, and CI workflows
 
 ## Planned capabilities
 
-Metrics, a dashboard, load testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
+Prometheus-compatible telemetry, load/failure testing, and production deployment are planned—not yet represented as current capabilities. See [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

@@ -7,4 +7,8 @@
 *.pdb
 /work/
 /outputs/
+/apps/dashboard/.next/
+/apps/dashboard/node_modules/
+/apps/dashboard/next-env.d.ts
+/apps/dashboard/tsconfig.tsbuildinfo
 
