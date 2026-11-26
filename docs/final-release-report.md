@@ -1,6 +1,6 @@
 # Final release report
 
-Release status: **PARTIAL external release; COMPLETE local implementation through Phase 8 documentation/package preparation.**
+Release status: **COMPLETE implementation and verified external release through Phase 8.**
 
 ## Verified local system
 
@@ -16,12 +16,13 @@ Release status: **PARTIAL external release; COMPLETE local implementation throug
 
 ## External release status
 
-- GitHub target checked: `mjamalisld421-lab/relayforge` was not visible publicly at review time, and the local repository has no remote.
-- The local environment has no GitHub CLI or authenticated Git remote. Publication therefore remains blocked pending a connected GitHub capability or user-provided authenticated transport; no repository was created and no force-push occurred.
-- Vercel CLI/account access is not available in the environment. No frontend URL is claimed.
-- No API, worker, or hosted PostgreSQL URL is claimed. Current free-tier constraints are documented in `deployment.md`.
-- No paid service was activated.
+- Public repository and passing CI: <https://github.com/mjamalisld421-lab/relayforge>.
+- Production dashboard: <https://relayforge-dashboard.vercel.app>; public demo: <https://relayforge-dashboard.vercel.app/demo>.
+- Production API: <https://relayforge-production-981d81e3.up.railway.app>; liveness and database readiness returned HTTP 200.
+- Independent Railway worker registered and emitted current 15-second heartbeats against Neon PostgreSQL.
+- Production job, scheduling, dead-letter, retry/replay, webhook HMAC, session/API-key security, tenant isolation, SSRF, and 120-request rate-limit acceptance checks passed.
+- No paid service or card was activated. Railway availability remains trial/credit-limited and is not represented as an SLA.
 
 ## Release safety review
 
-Tracked files and history were reviewed for `.env` files, connection credentials, tokens, webhook secrets, API keys, personal endpoints, obfuscated binaries, and unexpected remotes. Generated databases, logs, benchmark evidence, build artifacts, browser traces, and local configuration remain ignored. Publication must repeat `git status`, tracked-secret scanning, full tests, and remote inspection immediately before push.
+Tracked files and history were reviewed for `.env` files, connection credentials, tokens, webhook secrets, API keys, personal endpoints, obfuscated binaries, and unexpected remotes. Generated databases, logs, benchmark evidence, build artifacts, browser traces, provider linkage, and local configuration remain ignored. Bootstrap environment credentials were deleted after owner creation; the recoverable local record is DPAPI-encrypted and ignored. Final publication repeated status, secret scanning, quality gates, push, CI, and live health verification.

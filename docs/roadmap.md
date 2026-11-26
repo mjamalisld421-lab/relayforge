@@ -76,10 +76,12 @@ RelayForge is planned as eight incremental phases. A phase is complete only when
 
 ## 8. Deployment & Portfolio
 
-**Status:** local release engineering and portfolio package complete; external publication and hosting are blocked by missing authenticated account connections and the absence of a verified durable always-on free backend tier.
+**Status:** complete and externally verified. Public source/CI, Vercel dashboard, Railway API/worker, and Neon PostgreSQL are live; Railway trial/free availability is explicitly credit-limited.
 
 - Native release build, hardened environment template, migration/backup/rollback runbook
 - Verified free-tier assessment with honest sleeping-worker limitations
 - Architecture diagrams, genuine screenshot workflow, case study, resume/LinkedIn copy, and demo script
-- GitHub/Vercel publication prepared but never falsely claimed
+- Public GitHub repository with passing CI and a production Vercel dashboard
+- Railway API plus independent worker connected to Neon PostgreSQL
+- Live job, webhook, authentication, tenant-isolation, rate-limit, and recovery acceptance checks
 

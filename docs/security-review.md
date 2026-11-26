@@ -1,6 +1,6 @@
 # Security review
 
-Review date: 2026-11-25. Scope: Rust API/worker/storage/webhook crates, Next.js dashboard, configuration, CI, and locked dependencies.
+Review date: 2026-11-27. Scope: Rust API/worker/storage/webhook crates, Next.js dashboard, configuration, CI, locked dependencies, and the production deployment.
 
 | Area | Evidence and disposition |
 |---|---|
@@ -12,6 +12,8 @@ Review date: 2026-11-25. Scope: Rust API/worker/storage/webhook crates, Next.js 
 | CSRF/XSS/redirects | Session mutations require a hashed CSRF token. React escapes rendered data; JSON is rendered as text. The app has no user-controlled redirect target. A production Content-Security-Policy is still recommended. |
 | Resource use/races | 1 MiB request limit, bounded worker concurrency, bounded retries/timeouts, quotas, rate limits, transaction guards, fencing, and idempotency constraints. Polling and retained-list queries need future scale tuning. |
 | Replay/signatures | RBAC and scopes guard job and webhook replay. Webhooks sign timestamp plus exact raw body with HMAC-SHA256 and stable delivery/event IDs. Consumers must enforce timestamp freshness. |
+
+Production verification confirmed Secure, HttpOnly, SameSite=Strict session cookies; invalid and revoked API keys returned 401; cross-tenant job reads and webhook replays returned 404; private webhook destinations returned 422; endpoint responses did not expose encrypted or plaintext secrets; an exact transmitted webhook body passed HMAC-SHA256 verification; and a controlled rate test returned 120 successes followed by 20 HTTP 429 responses. Bootstrap environment credentials were removed after the initial owner account was created.
 
 ## Dependency audit
 

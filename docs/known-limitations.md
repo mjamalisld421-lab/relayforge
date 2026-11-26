@@ -1,6 +1,6 @@
 # Known limitations
 
-- No continuously available public backend is deployed. Verified free tiers either sleep, expire state, or cannot fund an always-polling worker.
+- The public API and worker are deployed on a Railway trial/free allowance that is time- and credit-limited. An always-polling worker consumes that allowance, so permanent 24/7 availability is not claimed.
 - PostgreSQL tenant predicates are enforced in repositories and tests; row-level security is not yet a second database boundary.
 - Authentication has no self-service password reset, email verification, MFA, or external identity provider.
 - Rate limiting uses fixed PostgreSQL minute windows. It is consistent across replicas but adds write load and can create boundary bursts.

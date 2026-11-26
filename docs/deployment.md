@@ -2,17 +2,34 @@
 
 RelayForge needs three independently managed processes: an HTTP API, a continuously polling worker, and PostgreSQL. The Next.js dashboard is a fourth deployable that proxies browser requests to the API. A serverless request function is not a replacement for the worker.
 
-## Free-tier assessment (verified 2026-11-26)
+## Live production deployment (verified 2026-11-27)
+
+| Component | Provider | Live target |
+|---|---|---|
+| Dashboard and same-origin API proxy | Vercel | <https://relayforge-dashboard.vercel.app> |
+| Public fictional demo | Vercel | <https://relayforge-dashboard.vercel.app/demo> |
+| Rust API | Railway | <https://relayforge-production-981d81e3.up.railway.app> |
+| Rust worker | Railway | Independent continuously polling service; intentionally no public route |
+| PostgreSQL | Neon | `relayforge-production`, production branch, pooled TLS connection |
+| Source and CI | GitHub | <https://github.com/mjamalisld421-lab/relayforge> |
+
+The API `/health/live` and `/health/ready` endpoints returned 200, the worker emitted current heartbeats, and the authenticated dashboard displayed the same persisted jobs, attempts, workers, endpoints, and delivery history. Production acceptance covered successful and scheduled work, dead-letter handling, webhook retry/replay, exact-body HMAC verification, session/API-key authorization, tenant isolation, SSRF rejection, and rate limiting.
+
+No paid plan or card was activated. Railway currently runs under its time/credit-limited trial/free allowance, so continued availability is not guaranteed after the allowance expires. Neon and Vercel use their existing free tiers. This is an honest verified portfolio deployment, not an SLA or permanent 24/7 availability claim.
+
+Bootstrap credentials were removed from the Railway environment after the initial owner was persisted. The locally retained operator credential record is Windows DPAPI-encrypted and ignored by Git.
+
+## Free-tier assessment (verified 2026-11-27)
 
 | Provider | Finding | RelayForge disposition |
 |---|---|---|
 | Vercel Hobby | Free for personal projects, but functions have finite invocation durations. | Suitable for the dashboard only. Not a worker host. |
 | Render Free | Free web services sleep after 15 minutes without inbound traffic; free PostgreSQL expires after 30 days; background workers require paid compute. | Not suitable for durable free API + worker + database operation. |
-| Railway Free | No card required, three services up to 0.5 GB each and a sleeping Postgres are available, but only $1 monthly shared usage. A polling worker remains awake due outbound database traffic and consumes the allowance. Services stop when credit is exhausted. | Useful for a short demonstration, not honest 24/7 processing. Configuration examples are included under `deploy/`, but no deployment is claimed. |
+| Railway Free/trial | A polling worker remains awake because of database traffic and consumes the shared allowance. Services stop when credit or trial time is exhausted. | Used for the verified API/worker demonstration, not presented as permanent 24/7 processing. |
 
 Official references: [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Vercel function limits](https://vercel.com/docs/functions/limitations), [Render free limitations](https://render.com/docs/free), and [Railway Free](https://docs.railway.com/pricing/free-plan).
 
-No paid infrastructure was activated. Because no durable always-on free combination was verified, the full backend remains locally reproducible rather than misleadingly labeled deployed.
+The full backend is deployed and remains locally reproducible. The public status is described with its credit limitation rather than implying always-on durability from a free host.
 
 ## Native release
 

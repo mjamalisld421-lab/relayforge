@@ -56,7 +56,7 @@ PostgreSQL simplifies durable transactions and operational ownership at portfoli
 4. **40–55s:** Show a dead-letter job and manual retry, then explain leases and fencing with the architecture diagram.
 5. **55–70s:** Open webhook delivery history and describe exact-body HMAC, encrypted secrets, retries, and SSRF controls.
 6. **70–85s:** Show the test/benchmark report: worker crash recovered as `LEASE_EXPIRED` then `SUCCEEDED`; 35 Rust tests and six browser scenarios pass.
-7. **85–90s:** Close with the honest deployment boundary: public frontend/demo eligible, full durable backend locally reproducible pending suitable always-on hosting.
+7. **85–90s:** Close on the verified public dashboard/API/worker deployment and its honest boundary: Railway trial/free credit does not imply a permanent availability SLA.
 
 ## Assets
 

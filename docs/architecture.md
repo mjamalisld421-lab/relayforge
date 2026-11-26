@@ -59,7 +59,7 @@ Redis: future ephemeral coordination shared by API/worker
 
 ## Current limitations
 
-The current system has durable jobs, a real distributed worker engine, signed webhook delivery, tenant isolation, authentication, RBAC, rate limits, quotas, audit logs, operational summary queries, and a management dashboard. The dashboard polls at a modest interval and is intentionally not a real-time event stream. Prometheus export, distributed tracing, historical analytics aggregation, and production deployment remain Phase 7–8 work. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
+The current system has durable jobs, a real distributed worker engine, signed webhook delivery, tenant isolation, authentication, RBAC, rate limits, quotas, audit logs, operational summary queries, and a deployed management dashboard. The dashboard polls at a modest interval and is intentionally not a real-time event stream. Prometheus export exists for durable operational metrics; distributed tracing and historical analytics aggregation remain future work. The liveness endpoint only confirms that the API process can serve HTTP; readiness separately checks PostgreSQL.
 
 ## Future job-processing design
 
