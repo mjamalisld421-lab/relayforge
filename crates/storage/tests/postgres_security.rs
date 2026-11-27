@@ -51,6 +51,55 @@ async fn sessions_keys_tenant_isolation_and_rate_limits_are_enforced() {
         .pop()
         .expect("alpha");
     assert_eq!(alpha.role, WorkspaceRole::Owner);
+
+    let registered = security
+        .register_account(
+            "new-user@example.test",
+            "New User",
+            "$argon2id$test-placeholder",
+            "New User Workspace",
+            "new-user-workspace-1234",
+            &[41_u8; 32],
+            &[42_u8; 32],
+            Duration::hours(1),
+        )
+        .await
+        .expect("public registration");
+    assert_eq!(registered.workspace.role, WorkspaceRole::Owner);
+    assert_ne!(registered.workspace.id, alpha.id);
+    assert!(
+        !security
+            .outbound_webhooks_enabled(registered.workspace.id)
+            .await
+            .expect("webhook restriction")
+    );
+    assert!(
+        security
+            .session_identity(
+                &[41_u8; 32],
+                Some(&[42_u8; 32]),
+                Some(registered.workspace.id)
+            )
+            .await
+            .expect("registered identity")
+            .is_some()
+    );
+    assert!(
+        security
+            .register_account(
+                "NEW-USER@example.test",
+                "Duplicate",
+                "$argon2id$test-placeholder",
+                "Duplicate",
+                "duplicate-workspace-1234",
+                &[43_u8; 32],
+                &[44_u8; 32],
+                Duration::hours(1),
+            )
+            .await
+            .is_err(),
+        "case-insensitive duplicate registration must fail"
+    );
     assert!(
         security
             .change_member_role(alpha.id, owner.id, WorkspaceRole::Viewer)

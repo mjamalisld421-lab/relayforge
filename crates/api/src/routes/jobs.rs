@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use relayforge_shared::models::{Job, JobAttempt, JobStatus};
 use relayforge_storage::{CreateJobOutcome, JobListFilter, NewJob};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,8 @@ use crate::{auth::AuthContext, error::ApiError, state::AppState};
 
 const DEFAULT_QUEUE: &str = "default";
 const DEFAULT_MAX_ATTEMPTS: i32 = 3;
-const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
+const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+const MAX_SCHEDULING_DAYS: i64 = 30;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateJobRequest {
@@ -240,10 +241,18 @@ fn validate_create_request(request: &CreateJobRequest) -> Result<(), ApiError> {
             "priority must be between -100 and 100".to_owned(),
         ));
     }
-    if !(1..=100).contains(&request.max_attempts) {
+    if !(1..=5).contains(&request.max_attempts) {
         return Err(ApiError::Validation(
-            "max_attempts must be between 1 and 100".to_owned(),
+            "max_attempts must be between 1 and 5".to_owned(),
         ));
+    }
+    if request
+        .scheduled_at
+        .is_some_and(|value| value > Utc::now() + Duration::days(MAX_SCHEDULING_DAYS))
+    {
+        return Err(ApiError::Validation(format!(
+            "scheduled_at must be within {MAX_SCHEDULING_DAYS} days"
+        )));
     }
     let payload_size = serde_json::to_vec(&request.payload)
         .map_err(|_| ApiError::Validation("payload must be valid JSON".to_owned()))?

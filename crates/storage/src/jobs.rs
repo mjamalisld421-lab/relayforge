@@ -105,6 +105,17 @@ impl JobRepository {
 
     pub async fn create(&self, new_job: NewJob) -> Result<CreateJobOutcome, StorageError> {
         let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(726394101)")
+            .execute(&mut *transaction)
+            .await?;
+        let global_active: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM jobs WHERE status IN ('QUEUED','RUNNING','RETRY_SCHEDULED')",
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if global_active >= 100 {
+            return Err(StorageError::QuotaExceeded("global active job capacity"));
+        }
         let limits = sqlx::query_as::<_, WorkspaceJobLimits>(
             "SELECT job_limit_per_day,max_active_jobs FROM workspaces WHERE id=$1 AND archived_at IS NULL FOR UPDATE",
         )

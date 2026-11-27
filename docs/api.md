@@ -6,7 +6,8 @@ Operational routes require either the `relayforge_session` cookie or `Authorizat
 
 ## Identity and workspace management
 
-- `POST /api/v1/auth/login`; `POST /api/v1/auth/logout`; `GET /api/v1/auth/me`
+- `POST /api/v1/auth/register`; `POST /api/v1/auth/login`; `POST /api/v1/auth/logout`; `GET /api/v1/auth/me`
+- `GET|PUT|DELETE /api/v1/account`; `POST /api/v1/account/password`; `GET|DELETE /api/v1/account/sessions`
 - `POST/GET /api/v1/workspaces`
 - `POST/GET /api/v1/workspace/members`
 - `POST/DELETE /api/v1/workspace/members/{user_id}`

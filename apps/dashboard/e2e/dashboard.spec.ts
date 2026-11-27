@@ -55,6 +55,20 @@ test("authentication error is accessible", async ({ page }) => {
   await expect(page.getByText("Invalid email or password", { exact: true })).toBeVisible();
 });
 
+test("public registration validates and enters onboarding", async ({ page }) => {
+  await page.route("**/api/relay/auth/register", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ csrf_token: "csrf-register", workspaces: [workspace], user: { display_name: "Grace" } }) }));
+  await page.goto("/register");
+  await page.getByLabel("Full name").fill("Grace Hopper");
+  await page.getByLabel("Email address").fill("grace@example.test");
+  await page.getByLabel("Workspace name").fill("Compiler Lab");
+  await page.getByLabel("Password", { exact: true }).fill("Secure-password-123");
+  await page.getByLabel("Confirm password").fill("Secure-password-123");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect(page.getByRole("heading", { name: "Run your first durable job." })).toBeVisible();
+});
+
 test("authenticated job filtering, details, and retry work", async ({ page, isMobile }) => {
   test.skip(Boolean(isMobile), "desktop workflow; mobile navigation is covered separately");
   await signIn(page);

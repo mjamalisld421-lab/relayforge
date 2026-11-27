@@ -2,7 +2,7 @@
 
 - The public API and worker are deployed on a Railway trial/free allowance that is time- and credit-limited. An always-polling worker consumes that allowance, so permanent 24/7 availability is not claimed.
 - PostgreSQL tenant predicates are enforced in repositories and tests; row-level security is not yet a second database boundary.
-- Authentication has no self-service password reset, email verification, MFA, or external identity provider.
+- Public email/password registration is operational, but email verification, self-service password reset, MFA, and Google OAuth remain disabled until verified email and OAuth application credentials are configured. Unverified public accounts have outbound webhooks disabled.
 - Rate limiting uses fixed PostgreSQL minute windows. It is consistent across replicas but adds write load and can create boundary bursts.
 - Dashboard lists are capped and polling-based. There is no cursor UI, event stream, or historical analytics warehouse.
 - Prometheus output is workspace-scoped and derived on demand. There are no process metrics, histograms, traces, alert rules, or hosted retention.

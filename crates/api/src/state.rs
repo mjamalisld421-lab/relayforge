@@ -13,4 +13,5 @@ pub struct AppState {
     pub security: SecurityRepository,
     pub secure_cookies: bool,
     pub operations: OperationsRepository,
+    pub registration_enabled: bool,
 }

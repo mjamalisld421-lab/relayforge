@@ -10,4 +10,4 @@ Phase 5 reviewed the primary application boundaries: authentication, CSRF, autho
 - PostgreSQL-backed rate windows and workspace row locks make limits authoritative across concurrent API instances.
 - Webhook SSRF controls require production HTTPS/443, reject private/link-local/metadata destinations, pin validated DNS addresses, disable redirects, and bound time and response bytes.
 
-Accepted current limitations: invite delivery is operator-mediated rather than email-based; password reset and MFA are not implemented; the fixed-window limiter can be bursty at minute boundaries; and application-level predicates are used instead of PostgreSQL row-level security. These are documented rather than represented as solved.
+Accepted current limitations: transactional email, password reset, MFA, and external OAuth are not configured; public accounts remain restricted until email verification becomes available; the fixed-window limiter can be bursty at minute boundaries; and application-level predicates are used instead of PostgreSQL row-level security. These are documented rather than represented as solved.

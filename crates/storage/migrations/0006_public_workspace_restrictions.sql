@@ -1,0 +1,2 @@
+ALTER TABLE workspaces
+    ADD COLUMN public_signup BOOLEAN NOT NULL DEFAULT FALSE;

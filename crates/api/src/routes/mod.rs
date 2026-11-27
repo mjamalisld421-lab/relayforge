@@ -57,6 +57,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route(
+            "/api/v1/account",
+            get(auth::profile)
+                .put(auth::update_profile)
+                .delete(auth::delete_account),
+        )
+        .route("/api/v1/account/password", post(auth::change_password))
+        .route(
+            "/api/v1/account/sessions",
+            get(auth::sessions).delete(auth::revoke_other_sessions),
+        )
+        .route(
             "/api/v1/workspaces",
             post(auth::create_workspace).get(auth::me),
         )
@@ -82,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready))
         .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/register", post(auth::register))
         .merge(protected)
         .with_state(state)
         .layer(DefaultBodyLimit::max(1024 * 1024))
@@ -116,6 +128,7 @@ mod tests {
             security: relayforge_storage::SecurityRepository::new(pool.clone()),
             secure_cookies: false,
             operations: relayforge_storage::OperationsRepository::new(pool),
+            registration_enabled: true,
         })
     }
 

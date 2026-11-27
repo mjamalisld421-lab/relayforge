@@ -14,6 +14,7 @@ pub struct ApiConfig {
     pub database_max_connections: u32,
     pub webhook_master_key: String,
     pub allow_private_webhooks: bool,
+    pub registration_enabled: bool,
 }
 
 impl ApiConfig {
@@ -27,6 +28,7 @@ impl ApiConfig {
             env::var("DATABASE_MAX_CONNECTIONS").ok().as_deref(),
             env::var("WEBHOOK_MASTER_KEY").ok().as_deref(),
             env::var("ALLOW_PRIVATE_WEBHOOKS").ok().as_deref(),
+            env::var("REGISTRATION_ENABLED").ok().as_deref(),
         )
     }
 
@@ -37,6 +39,7 @@ impl ApiConfig {
         database_max_connections: Option<&str>,
         webhook_master_key: Option<&str>,
         allow_private_webhooks: Option<&str>,
+        registration_enabled: Option<&str>,
     ) -> Result<Self> {
         let app_env = app_env.unwrap_or(DEFAULT_APP_ENV).trim();
         ensure!(!app_env.is_empty(), "APP_ENV must not be empty");
@@ -81,6 +84,11 @@ impl ApiConfig {
             app_env != "production" || !allow_private_webhooks,
             "ALLOW_PRIVATE_WEBHOOKS must be false in production"
         );
+        let registration_enabled = match registration_enabled.unwrap_or("true").trim() {
+            "true" => true,
+            "false" => false,
+            other => anyhow::bail!("REGISTRATION_ENABLED must be true or false; got `{other}`"),
+        };
 
         Ok(Self {
             app_env: app_env.to_owned(),
@@ -89,6 +97,7 @@ impl ApiConfig {
             database_max_connections,
             webhook_master_key: webhook_master_key.to_owned(),
             allow_private_webhooks,
+            registration_enabled,
         })
     }
 }
@@ -106,6 +115,7 @@ mod tests {
             None,
             Some(&"11".repeat(32)),
             None,
+            None,
         )
         .expect("defaults should be valid");
 
@@ -122,6 +132,7 @@ mod tests {
             None,
             Some(&"11".repeat(32)),
             None,
+            None,
         )
         .err()
         .expect("invalid address should fail");
@@ -137,6 +148,7 @@ mod tests {
             Some("sqlite://test.db"),
             None,
             Some(&"11".repeat(32)),
+            None,
             None,
         )
         .err()

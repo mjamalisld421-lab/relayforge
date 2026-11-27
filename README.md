@@ -259,12 +259,15 @@ Higher-volume release benchmarks, richer telemetry/tracing, PostgreSQL row-level
 RelayForge is publicly deployed and production-verified:
 
 - Dashboard: <https://relayforge-dashboard.vercel.app>
+- Registration: <https://relayforge-dashboard.vercel.app/register>
 - Safe fictional demo: <https://relayforge-dashboard.vercel.app/demo>
 - API liveness: <https://relayforge-production-981d81e3.up.railway.app/health/live>
 - API readiness: <https://relayforge-production-981d81e3.up.railway.app/health/ready>
 - Source: <https://github.com/mjamalisld421-lab/relayforge>
 
 The API and independent worker run on Railway against a Neon PostgreSQL database; the dashboard runs on Vercel. The current Railway trial/free allowance is credit-limited, so this is a verified portfolio deployment rather than a claim of permanent 24/7 availability. See [deployment](docs/deployment.md) and [known limitations](docs/known-limitations.md).
+
+Self-service registration creates an isolated owner workspace and secure session in one PostgreSQL transaction. New public accounts receive 25 jobs/day, five active jobs, three active API keys, five retries per job, a 64 KiB payload limit, and a 30-day scheduling horizon. Outbound webhooks remain disabled until operator approval because verified email delivery and a managed abuse-assessment provider are not configured.
 
 ```powershell
 .\scripts\build-release.ps1

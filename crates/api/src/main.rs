@@ -31,6 +31,7 @@ async fn main() -> Result<()> {
         security,
         secure_cookies: config.app_env == "production",
         operations: relayforge_storage::OperationsRepository::new(pool.clone()),
+        registration_enabled: config.registration_enabled,
     };
 
     let listener = TcpListener::bind(config.api_addr)

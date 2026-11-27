@@ -13,7 +13,8 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use rand::RngCore;
 use relayforge_storage::{
-    ApiKeySummary, NewApiKey, SecurityIdentity, Workspace, WorkspaceMember, WorkspaceRole,
+    ApiKeySummary, NewApiKey, SecurityIdentity, SessionSummary, UserProfile, Workspace,
+    WorkspaceMember, WorkspaceRole,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -84,6 +85,66 @@ pub struct UserResponse {
     pub display_name: String,
 }
 
+#[derive(Deserialize)]
+pub struct RegisterRequest {
+    pub full_name: String,
+    pub email: String,
+    pub password: String,
+    pub workspace_name: String,
+    pub terms_accepted: bool,
+    #[serde(default)]
+    pub website: String,
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(request): Json<RegisterRequest>,
+) -> Result<Response, ApiError> {
+    if !state.registration_enabled {
+        return Err(ApiError::ServiceUnavailable);
+    }
+    validate_registration(&request)?;
+    if !request.website.is_empty() {
+        return Err(ApiError::Validation(
+            "registration could not be completed".to_owned(),
+        ));
+    }
+    let email = request.email.trim().to_ascii_lowercase();
+    let display_name = request.full_name.trim();
+    let workspace_name = request.workspace_name.trim();
+    let password_hash = hash_password(&request.password)
+        .map_err(|_| ApiError::Validation("password does not meet requirements".to_owned()))?;
+    let session_token = random_token(32);
+    let csrf_token = random_token(32);
+    let slug = workspace_slug(workspace_name);
+    let account = state
+        .security
+        .register_account(
+            &email,
+            display_name,
+            &password_hash,
+            workspace_name,
+            &slug,
+            &hash(&session_token),
+            &hash(&csrf_token),
+            Duration::hours(SESSION_HOURS),
+        )
+        .await?;
+    let mut response = Json(LoginResponse {
+        csrf_token,
+        expires_at: account.expires_at,
+        user: UserResponse {
+            id: account.user_id,
+            email: account.email,
+            display_name: account.display_name,
+        },
+        workspaces: vec![account.workspace],
+    })
+    .into_response();
+    set_session_cookie(&state, &session_token, &mut response)?;
+    Ok(response)
+}
+
 pub async fn login(
     State(state): State<AppState>,
     Json(request): Json<LoginRequest>,
@@ -121,16 +182,7 @@ pub async fn login(
         workspaces,
     })
     .into_response();
-    let secure = if state.secure_cookies { "; Secure" } else { "" };
-    let cookie = format!(
-        "{SESSION_COOKIE}={session_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-        SESSION_HOURS * 3600,
-        secure
-    );
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).map_err(|_| ApiError::Internal)?,
-    );
+    set_session_cookie(&state, &session_token, &mut response)?;
     Ok(response)
 }
 
@@ -157,6 +209,161 @@ pub async fn me(
 ) -> Result<Json<Vec<Workspace>>, ApiError> {
     let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
     Ok(Json(state.security.workspaces_for_user(user_id).await?))
+}
+
+pub async fn profile(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+) -> Result<Json<UserProfile>, ApiError> {
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    state
+        .security
+        .profile(user_id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+#[derive(Deserialize)]
+pub struct UpdateProfileRequest {
+    pub display_name: String,
+}
+pub async fn update_profile(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    Json(request): Json<UpdateProfileRequest>,
+) -> Result<Json<UserProfile>, ApiError> {
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    let name = request.display_name.trim();
+    if !(2..=100).contains(&name.chars().count()) {
+        return Err(ApiError::Validation(
+            "display name must contain 2 to 100 characters".to_owned(),
+        ));
+    }
+    let profile = state
+        .security
+        .update_profile(user_id, name)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "account.profile_update",
+            "user",
+            Some(&user_id.to_string()),
+            serde_json::json!({}),
+        )
+        .await?;
+    Ok(Json(profile))
+}
+
+#[derive(Deserialize)]
+pub struct PasswordChangeRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+pub async fn change_password(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    Json(request): Json<PasswordChangeRequest>,
+) -> Result<Response, ApiError> {
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    let profile = state
+        .security
+        .profile(user_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    verify_user_password(&state, &profile.email, &request.current_password).await?;
+    let password_hash = hash_password(&request.new_password)
+        .map_err(|error| ApiError::Validation(error.to_string()))?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "account.password_change",
+            "user",
+            Some(&user_id.to_string()),
+            serde_json::json!({}),
+        )
+        .await?;
+    state
+        .security
+        .update_password_and_revoke_sessions(user_id, &password_hash)
+        .await?;
+    Ok(clear_session_cookie())
+}
+
+pub async fn sessions(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<SessionSummary>>, ApiError> {
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    let token = cookie_value(&headers, SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
+    Ok(Json(
+        state.security.list_sessions(user_id, &hash(token)).await?,
+    ))
+}
+
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    headers: HeaderMap,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    let token = cookie_value(&headers, SESSION_COOKIE).ok_or(ApiError::Unauthorized)?;
+    state
+        .security
+        .revoke_other_sessions(user_id, &hash(token))
+        .await?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "account.sessions_revoke",
+            "user",
+            Some(&user_id.to_string()),
+            serde_json::json!({}),
+        )
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct DeleteAccountRequest {
+    pub password: String,
+    pub confirmation: String,
+}
+pub async fn delete_account(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+    Json(request): Json<DeleteAccountRequest>,
+) -> Result<Response, ApiError> {
+    if request.confirmation != "DELETE MY ACCOUNT" {
+        return Err(ApiError::Validation(
+            "confirmation must equal DELETE MY ACCOUNT".to_owned(),
+        ));
+    }
+    let user_id = auth.identity.user_id.ok_or(ApiError::Forbidden)?;
+    let profile = state
+        .security
+        .profile(user_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    verify_user_password(&state, &profile.email, &request.password).await?;
+    state
+        .security
+        .audit(
+            &auth.identity,
+            "account.disable",
+            "user",
+            Some(&user_id.to_string()),
+            serde_json::json!({"retained_audit":true}),
+        )
+        .await?;
+    state.security.disable_account(user_id).await?;
+    Ok(clear_session_cookie())
 }
 
 #[derive(Deserialize)]
@@ -215,6 +422,13 @@ pub async fn invite_member(
     Json(request): Json<InviteMemberRequest>,
 ) -> Result<(axum::http::StatusCode, Json<WorkspaceMember>), ApiError> {
     auth.require_admin()?;
+    if !state
+        .security
+        .member_invites_enabled(auth.identity.workspace_id)
+        .await?
+    {
+        return Err(ApiError::Forbidden);
+    }
     if request.role == WorkspaceRole::Owner && auth.identity.role != WorkspaceRole::Owner {
         return Err(ApiError::Forbidden);
     }
@@ -519,12 +733,128 @@ pub async fn require_auth(
 
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     if password.len() < 12 {
-        anyhow::bail!("bootstrap password must contain at least 12 characters");
+        anyhow::bail!("password must contain at least 12 characters");
     }
     Ok(Argon2::default()
         .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
         .map_err(|error| anyhow::anyhow!("password hashing failed: {error}"))?
         .to_string())
+}
+fn validate_registration(request: &RegisterRequest) -> Result<(), ApiError> {
+    let name = request.full_name.trim();
+    let email = request.email.trim();
+    let workspace = request.workspace_name.trim();
+    if !(2..=100).contains(&name.chars().count()) {
+        return Err(ApiError::Validation(
+            "full name must contain 2 to 100 characters".to_owned(),
+        ));
+    }
+    if email.len() > 254
+        || email.bytes().any(|byte| byte.is_ascii_whitespace())
+        || email.matches('@').count() != 1
+        || email.starts_with('@')
+        || email.ends_with('@')
+    {
+        return Err(ApiError::Validation(
+            "a valid email address is required".to_owned(),
+        ));
+    }
+    if !(2..=100).contains(&workspace.chars().count()) {
+        return Err(ApiError::Validation(
+            "workspace name must contain 2 to 100 characters".to_owned(),
+        ));
+    }
+    if request.password.len() < 12
+        || request.password.len() > 128
+        || !request
+            .password
+            .chars()
+            .any(|value| value.is_ascii_lowercase())
+        || !request
+            .password
+            .chars()
+            .any(|value| value.is_ascii_uppercase())
+        || !request.password.chars().any(|value| value.is_ascii_digit())
+        || !request
+            .password
+            .chars()
+            .any(|value| !value.is_alphanumeric())
+    {
+        return Err(ApiError::Validation(
+            "password must be 12 to 128 characters and include upper, lower, number, and symbol"
+                .to_owned(),
+        ));
+    }
+    if !request.terms_accepted {
+        return Err(ApiError::Validation(
+            "terms and privacy acknowledgement is required".to_owned(),
+        ));
+    }
+    Ok(())
+}
+fn workspace_slug(name: &str) -> String {
+    let mut slug = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|value| {
+            if value.is_ascii_alphanumeric() {
+                value
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    slug = slug.trim_matches('-').chars().take(48).collect();
+    if slug.len() < 2 {
+        slug = "workspace".to_owned();
+    }
+    format!("{}-{}", slug, random_token(4))
+}
+fn set_session_cookie(
+    state: &AppState,
+    session_token: &str,
+    response: &mut Response,
+) -> Result<(), ApiError> {
+    let secure = if state.secure_cookies { "; Secure" } else { "" };
+    let cookie = format!(
+        "{SESSION_COOKIE}={session_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        SESSION_HOURS * 3600,
+        secure
+    );
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|_| ApiError::Internal)?,
+    );
+    Ok(())
+}
+async fn verify_user_password(
+    state: &AppState,
+    email: &str,
+    password: &str,
+) -> Result<(), ApiError> {
+    let credential = state
+        .security
+        .credential_by_email(email)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let parsed =
+        PasswordHash::new(&credential.password_hash).map_err(|_| ApiError::Unauthorized)?;
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .map_err(|_| ApiError::Unauthorized)
+}
+fn clear_session_cookie() -> Response {
+    let mut response = axum::http::StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static(
+            "relayforge_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        ),
+    );
+    response
 }
 fn hash(value: &str) -> Vec<u8> {
     Sha256::digest(value.as_bytes()).to_vec()
@@ -549,7 +879,7 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthContext, AuthKind, hash_password};
+    use super::{AuthContext, AuthKind, RegisterRequest, hash_password, validate_registration};
     use relayforge_storage::{SecurityIdentity, WorkspaceRole};
     use uuid::Uuid;
     #[test]
@@ -572,5 +902,22 @@ mod tests {
         let hash = hash_password("a sufficiently long password").expect("hash");
         assert!(!hash.contains("sufficiently long"));
         assert!(hash.starts_with("$argon2"));
+    }
+    #[test]
+    fn registration_requires_strong_password_and_terms() {
+        let mut request = RegisterRequest {
+            full_name: "Ada Lovelace".to_owned(),
+            email: "ADA@example.test".to_owned(),
+            password: "Strong-password-123".to_owned(),
+            workspace_name: "Analytical Engines".to_owned(),
+            terms_accepted: true,
+            website: String::new(),
+        };
+        assert!(validate_registration(&request).is_ok());
+        request.password = "weak password".to_owned();
+        assert!(validate_registration(&request).is_err());
+        request.password = "Strong-password-123".to_owned();
+        request.terms_accepted = false;
+        assert!(validate_registration(&request).is_err());
     }
 }

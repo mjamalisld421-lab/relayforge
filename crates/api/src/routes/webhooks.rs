@@ -62,6 +62,7 @@ pub async fn create_endpoint(
     Json(request): Json<EndpointRequest>,
 ) -> Result<(StatusCode, Json<CreatedEndpointResponse>), ApiError> {
     auth.require_write("webhooks:write")?;
+    require_outbound_webhooks(&state, auth.identity.workspace_id).await?;
     validate_endpoint(&state, &request).await?;
     let secret = relayforge_webhook::generate_signing_secret();
     let encrypted = state
@@ -134,6 +135,7 @@ pub async fn update_endpoint(
     Json(request): Json<EndpointRequest>,
 ) -> Result<Json<WebhookEndpoint>, ApiError> {
     auth.require_write("webhooks:write")?;
+    require_outbound_webhooks(&state, auth.identity.workspace_id).await?;
     validate_endpoint(&state, &request).await?;
     state
         .webhooks
@@ -220,6 +222,7 @@ pub async fn publish_event(
     Json(request): Json<PublishEventRequest>,
 ) -> Result<(StatusCode, Json<PublishEventResponse>), ApiError> {
     auth.require_write("events:publish")?;
+    require_outbound_webhooks(&state, auth.identity.workspace_id).await?;
     validate_event(&request)?;
     let event_id = request.event_id.trim().to_owned();
     let event_type = request.event_type.trim().to_owned();
@@ -260,6 +263,18 @@ pub async fn publish_event(
             existing: outcome.existing,
         }),
     ))
+}
+
+async fn require_outbound_webhooks(state: &AppState, workspace_id: Uuid) -> Result<(), ApiError> {
+    if state
+        .security
+        .outbound_webhooks_enabled(workspace_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
 }
 
 pub async fn list_deliveries(

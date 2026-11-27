@@ -47,6 +47,14 @@ pub struct UserCredential {
     pub password_hash: String,
 }
 #[derive(Debug, Clone)]
+pub struct RegisteredAccount {
+    pub user_id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub workspace: Workspace,
+    pub expires_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone)]
 pub struct SecurityIdentity {
     pub user_id: Option<Uuid>,
     pub api_key_id: Option<Uuid>,
@@ -73,6 +81,22 @@ pub struct WorkspaceMember {
     pub display_name: String,
     pub role: WorkspaceRole,
     pub created_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct UserProfile {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub email_verified: bool,
+    pub created_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct SessionSummary {
+    pub id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub current: bool,
 }
 
 pub struct NewApiKey<'a> {
@@ -145,6 +169,169 @@ impl SecurityRepository {
     ) -> Result<Option<UserCredential>, StorageError> {
         Ok(sqlx::query_as::<_, CredentialRow>("SELECT id,email,display_name,password_hash FROM users WHERE lower(email)=lower($1) AND disabled_at IS NULL").bind(email).fetch_optional(&self.pool).await?.map(Into::into))
     }
+    pub async fn profile(&self, user_id: Uuid) -> Result<Option<UserProfile>, StorageError> {
+        Ok(sqlx::query_as::<_, UserProfileRow>("SELECT id,email,display_name,email_verified_at IS NOT NULL AS email_verified,created_at FROM users WHERE id=$1 AND disabled_at IS NULL")
+            .bind(user_id).fetch_optional(&self.pool).await?.map(Into::into))
+    }
+    pub async fn update_profile(
+        &self,
+        user_id: Uuid,
+        display_name: &str,
+    ) -> Result<Option<UserProfile>, StorageError> {
+        Ok(sqlx::query_as::<_, UserProfileRow>("UPDATE users SET display_name=$2 WHERE id=$1 AND disabled_at IS NULL RETURNING id,email,display_name,email_verified_at IS NOT NULL AS email_verified,created_at")
+            .bind(user_id).bind(display_name).fetch_optional(&self.pool).await?.map(Into::into))
+    }
+    pub async fn update_password_and_revoke_sessions(
+        &self,
+        user_id: Uuid,
+        password_hash: &str,
+    ) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1 AND disabled_at IS NULL")
+            .bind(user_id)
+            .bind(password_hash)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL")
+            .bind(user_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn list_sessions(
+        &self,
+        user_id: Uuid,
+        current_hash: &[u8],
+    ) -> Result<Vec<SessionSummary>, StorageError> {
+        Ok(sqlx::query_as::<_, SessionSummary>("SELECT id,created_at,last_seen_at,expires_at,token_hash=$2 AS current FROM sessions WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP ORDER BY created_at DESC")
+            .bind(user_id).bind(current_hash).fetch_all(&self.pool).await?)
+    }
+    pub async fn revoke_other_sessions(
+        &self,
+        user_id: Uuid,
+        current_hash: &[u8],
+    ) -> Result<u64, StorageError> {
+        Ok(sqlx::query("UPDATE sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND token_hash<>$2 AND revoked_at IS NULL")
+            .bind(user_id).bind(current_hash).execute(&self.pool).await?.rows_affected())
+    }
+    pub async fn disable_account(&self, user_id: Uuid) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE users SET disabled_at=CURRENT_TIMESTAMP WHERE id=$1 AND disabled_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL")
+            .bind(user_id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE workspaces w SET archived_at=CURRENT_TIMESTAMP WHERE archived_at IS NULL AND EXISTS(SELECT 1 FROM workspace_memberships m WHERE m.workspace_id=w.id AND m.user_id=$1 AND m.role='OWNER') AND NOT EXISTS(SELECT 1 FROM workspace_memberships other WHERE other.workspace_id=w.id AND other.user_id<>$1 AND other.role='OWNER')")
+            .bind(user_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn register_account(
+        &self,
+        email: &str,
+        display_name: &str,
+        password_hash: &str,
+        workspace_name: &str,
+        workspace_slug: &str,
+        session_hash: &[u8],
+        csrf_hash: &[u8],
+        lifetime: Duration,
+    ) -> Result<RegisteredAccount, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let settings: (bool, i32, i32) = sqlx::query_as(
+            "SELECT registration_enabled,maximum_users,registrations_per_hour FROM application_settings WHERE singleton=TRUE FOR UPDATE",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !settings.0 {
+            return Err(StorageError::Conflict(
+                "registration is currently unavailable",
+            ));
+        }
+        let total: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await?;
+        let recent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM users WHERE registration_source='public' AND created_at>=CURRENT_TIMESTAMP-INTERVAL '1 hour'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if total >= i64::from(settings.1) || recent >= i64::from(settings.2) {
+            return Err(StorageError::QuotaExceeded("registration capacity"));
+        }
+        let duplicate: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower($1))")
+                .bind(email)
+                .fetch_one(&mut *tx)
+                .await?;
+        if duplicate {
+            return Err(StorageError::Conflict(
+                "registration could not be completed",
+            ));
+        }
+
+        let user_id = Uuid::now_v7();
+        let workspace_id = Uuid::now_v7();
+        let expires_at = Utc::now() + lifetime;
+        sqlx::query("INSERT INTO users(id,email,password_hash,display_name,registration_source,terms_accepted_at) VALUES($1,$2,$3,$4,'public',CURRENT_TIMESTAMP)")
+            .bind(user_id).bind(email).bind(password_hash).bind(display_name)
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO workspaces(id,name,slug,job_limit_per_day,max_active_jobs,webhook_limit_per_day,replay_limit_per_day,onboarding_step,outbound_webhooks_enabled,public_signup) VALUES($1,$2,$3,25,5,10,3,2,FALSE,TRUE)")
+            .bind(workspace_id).bind(workspace_name).bind(workspace_slug)
+            .execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO workspace_memberships(workspace_id,user_id,role) VALUES($1,$2,'OWNER')",
+        )
+        .bind(workspace_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO sessions(id,user_id,token_hash,csrf_token_hash,expires_at) VALUES($1,$2,$3,$4,$5)")
+            .bind(Uuid::now_v7()).bind(user_id).bind(session_hash).bind(csrf_hash).bind(expires_at)
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO audit_logs(id,workspace_id,actor_user_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,'account.register','user',$4,$5)")
+            .bind(Uuid::now_v7()).bind(workspace_id).bind(user_id).bind(user_id.to_string())
+            .bind(serde_json::json!({"source":"public"})).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(RegisteredAccount {
+            user_id,
+            email: email.to_owned(),
+            display_name: display_name.to_owned(),
+            workspace: Workspace {
+                id: workspace_id,
+                name: workspace_name.to_owned(),
+                slug: workspace_slug.to_owned(),
+                role: WorkspaceRole::Owner,
+            },
+            expires_at,
+        })
+    }
+
+    pub async fn outbound_webhooks_enabled(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT outbound_webhooks_enabled FROM workspaces WHERE id=$1 AND archived_at IS NULL",
+        )
+        .bind(workspace_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .unwrap_or(false))
+    }
+    pub async fn member_invites_enabled(&self, workspace_id: Uuid) -> Result<bool, StorageError> {
+        Ok(!sqlx::query_scalar::<_, bool>(
+            "SELECT public_signup FROM workspaces WHERE id=$1 AND archived_at IS NULL",
+        )
+        .bind(workspace_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .unwrap_or(true))
+    }
     pub async fn create_session(
         &self,
         user_id: Uuid,
@@ -197,11 +384,31 @@ impl SecurityRepository {
         slug: &str,
     ) -> Result<Workspace, StorageError> {
         let mut tx = self.pool.begin().await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM workspace_memberships WHERE user_id=$1 AND role='OWNER'",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if count >= 3 {
+            return Err(StorageError::QuotaExceeded("workspace ownership limit"));
+        }
+        let public_signup: bool =
+            sqlx::query_scalar("SELECT registration_source='public' FROM users WHERE id=$1")
+                .bind(user_id)
+                .fetch_one(&mut *tx)
+                .await?;
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO workspaces(id,name,slug) VALUES($1,$2,$3)")
+        sqlx::query("INSERT INTO workspaces(id,name,slug,job_limit_per_day,max_active_jobs,webhook_limit_per_day,replay_limit_per_day,onboarding_step,outbound_webhooks_enabled,public_signup) VALUES($1,$2,$3,$4,$5,$6,$7,2,$8,$9)")
             .bind(id)
             .bind(name)
             .bind(slug)
+            .bind(if public_signup { 25 } else { 10_000 })
+            .bind(if public_signup { 5 } else { 1_000 })
+            .bind(if public_signup { 10 } else { 10_000 })
+            .bind(if public_signup { 3 } else { 1_000 })
+            .bind(!public_signup)
+            .bind(public_signup)
             .execute(&mut *tx)
             .await?;
         sqlx::query(
@@ -325,7 +532,19 @@ impl SecurityRepository {
         &self,
         input: NewApiKey<'_>,
     ) -> Result<ApiKeySummary, StorageError> {
-        Ok(sqlx::query_as::<_, ApiKeyRow>("INSERT INTO api_keys (id,workspace_id,created_by,name,key_prefix,key_hash,scopes,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,key_prefix,scopes,expires_at,last_used_at,created_at,revoked_at").bind(Uuid::now_v7()).bind(input.workspace_id).bind(input.user_id).bind(input.name).bind(input.prefix).bind(input.hash).bind(input.scopes).bind(input.expires_at).fetch_one(&self.pool).await?.into())
+        let mut tx = self.pool.begin().await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM api_keys WHERE workspace_id=$1 AND revoked_at IS NULL",
+        )
+        .bind(input.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if count >= 3 {
+            return Err(StorageError::QuotaExceeded("active API key limit"));
+        }
+        let row = sqlx::query_as::<_, ApiKeyRow>("INSERT INTO api_keys (id,workspace_id,created_by,name,key_prefix,key_hash,scopes,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,key_prefix,scopes,expires_at,last_used_at,created_at,revoked_at").bind(Uuid::now_v7()).bind(input.workspace_id).bind(input.user_id).bind(input.name).bind(input.prefix).bind(input.hash).bind(input.scopes).bind(input.expires_at).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row.into())
     }
     pub async fn list_api_keys(
         &self,
@@ -364,6 +583,25 @@ struct CredentialRow {
     email: String,
     display_name: String,
     password_hash: String,
+}
+#[derive(FromRow)]
+struct UserProfileRow {
+    id: Uuid,
+    email: String,
+    display_name: String,
+    email_verified: bool,
+    created_at: DateTime<Utc>,
+}
+impl From<UserProfileRow> for UserProfile {
+    fn from(row: UserProfileRow) -> Self {
+        Self {
+            id: row.id,
+            email: row.email,
+            display_name: row.display_name,
+            email_verified: row.email_verified,
+            created_at: row.created_at,
+        }
+    }
 }
 impl From<CredentialRow> for UserCredential {
     fn from(r: CredentialRow) -> Self {

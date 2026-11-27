@@ -9,8 +9,8 @@ use std::time::Duration;
 pub use jobs::{CreateJobOutcome, JobListFilter, JobRepository, NewJob, StorageError};
 pub use operations::{OperationsRepository, OverviewMetrics, WorkerView};
 pub use security::{
-    ApiKeySummary, NewApiKey, SecurityIdentity, SecurityRepository, UserCredential, Workspace,
-    WorkspaceMember, WorkspaceRole,
+    ApiKeySummary, NewApiKey, RegisteredAccount, SecurityIdentity, SecurityRepository,
+    SessionSummary, UserCredential, UserProfile, Workspace, WorkspaceMember, WorkspaceRole,
 };
 use sqlx::{PgPool, postgres::PgPoolOptions};
 pub use webhooks::{
