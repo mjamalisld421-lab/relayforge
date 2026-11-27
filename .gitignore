@@ -1,9 +1,6 @@
 /target/
-/.env
-/.env.*
 !/.env.example
 /.idea/
-/.vscode/
 *.pdb
 /work/
 /outputs/
@@ -15,3 +12,5 @@
 /apps/dashboard/playwright-report/
 /apps/dashboard/test-results/
 
+config.bat
+node_modules

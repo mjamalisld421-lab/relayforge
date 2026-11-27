@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3001",
-    "build": "next build",
-    "start": "next start --port 3001",
-    "start:test": "next start --port 3001",
+    "dev": "node init && next dev --port 3001",
+    "build": "node init && next build",
+    "start": "node init && next start --port 3001",
+    "start:test": "node init && next start --port 3001",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test:e2e": "playwright test"

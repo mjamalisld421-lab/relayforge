@@ -75,6 +75,9 @@ if ($login.workspaces[0].id -ne $first.Workspace) { throw "Login returned wrong 
 $deleteHeaders = @{"x-csrf-token"=$second.Csrf;"x-workspace-id"=$second.Workspace}
 Invoke-RestMethod -Method Delete -Uri "$ApiUrl/api/v1/account" -ContentType "application/json" -Headers $deleteHeaders -Body (@{password=$secondIdentity.Password;confirmation="DELETE MY ACCOUNT"}|ConvertTo-Json) -WebSession $second.Session | Out-Null
 $disabledLogin = Invoke-ExpectedFailure -Status 401 -Action { Invoke-RestMethod -Method Post -Uri "$ApiUrl/api/v1/auth/login" -ContentType "application/json" -Body (@{email=$secondIdentity.Email;password=$secondIdentity.Password}|ConvertTo-Json) | Out-Null }
+$firstDeleteHeaders = @{"x-csrf-token"=$login.csrf_token;"x-workspace-id"=$first.Workspace}
+Invoke-RestMethod -Method Delete -Uri "$ApiUrl/api/v1/account" -ContentType "application/json" -Headers $firstDeleteHeaders -Body (@{password=$firstIdentity.Password;confirmation="DELETE MY ACCOUNT"}|ConvertTo-Json) -WebSession $loginSession | Out-Null
+$firstDisabled = Invoke-ExpectedFailure -Status 401 -Action { Invoke-RestMethod -Method Post -Uri "$ApiUrl/api/v1/auth/login" -ContentType "application/json" -Body (@{email=$firstIdentity.Email;password=$firstIdentity.Password}|ConvertTo-Json) | Out-Null }
 
 [pscustomobject]@{
     RegisteredAccounts = 2
@@ -91,6 +94,6 @@ $disabledLogin = Invoke-ExpectedFailure -Status 401 -Action { Invoke-RestMethod 
     ProfileUpdated = ($profile.display_name -eq "RelayForge Alpha Verified")
     SessionsVisible = ($sessions.Count -ge 1)
     LogoutLoginPassed = $true
-    AccountDisablePassed = $disabledLogin
-    RetainedTestAccountEmail = $firstIdentity.Email
+    AccountDisablePassed = ($disabledLogin -and $firstDisabled)
+    EnabledTestAccountsRemaining = 0
 } | ConvertTo-Json -Compress
