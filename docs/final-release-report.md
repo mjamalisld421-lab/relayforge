@@ -2,6 +2,8 @@
 
 Release status: **COMPLETE implementation and verified external release through Phase 8.**
 
+Public registration and onboarding were added and production-verified on 2026-11-27. Two fictional accounts received distinct owner workspaces; a real `report.generate` job reached `SUCCEEDED` through the Railway worker with a persisted result; cross-tenant and existing-owner job reads returned 404; restricted webhook and member operations returned 403; three-key and five-active-job limits rejected excess operations with 429; logout/login, profile update, session inventory, and retained-audit account disabling passed. Incomplete fictional test accounts were disabled and their sessions revoked; one documented acceptance account remains enabled.
+
 ## Verified local system
 
 - Native PostgreSQL 17.11 on loopback port 55432; Docker is not required.

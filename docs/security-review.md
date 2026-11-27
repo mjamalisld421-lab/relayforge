@@ -15,6 +15,8 @@ Review date: 2026-11-27. Scope: Rust API/worker/storage/webhook crates, Next.js 
 
 Production verification confirmed Secure, HttpOnly, SameSite=Strict session cookies; invalid and revoked API keys returned 401; cross-tenant job reads and webhook replays returned 404; private webhook destinations returned 422; endpoint responses did not expose encrypted or plaintext secrets; an exact transmitted webhook body passed HMAC-SHA256 verification; and a controlled rate test returned 120 successes followed by 20 HTTP 429 responses. Bootstrap environment credentials were removed after the initial owner account was created.
 
+Public-registration production verification additionally confirmed transactional isolated workspace creation, normalized duplicate rejection, real worker execution, cross-tenant and existing-owner data denial, restricted outbound webhooks and member invitations for unverified accounts, active API-key and job-capacity enforcement, session inventory, logout/login, and password-confirmed retained-audit account disabling.
+
 ## Dependency audit
 
 `npm audit --omit=dev` reported zero vulnerabilities. `cargo audit` loaded 1,568 advisories and found three initial findings. `url` was upgraded from 2.5.8 to patched 2.5.9. Two remaining lockfile advisories (`libsqlite3-sys` and `rsa`) come from SQLx optional SQLite/MySQL drivers; `cargo tree --target all -i` confirmed neither is in RelayForge's compiled graph because SQLx defaults are disabled and only PostgreSQL is enabled. The verified command is:
